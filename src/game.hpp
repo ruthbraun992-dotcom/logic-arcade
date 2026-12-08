@@ -1,0 +1,27 @@
+#pragma once
+#include <vector>
+
+// מהלך כללי: רשימת מספרים. באיקס עיגול: {אינדקס תא 0..8}.
+struct Move {
+    std::vector<int> values;
+};
+
+enum class Status { InProgress, Won, Draw };
+
+// winner: מספר השחקן המנצח (0 או 1), או -1 אם אין מנצח.
+struct Result {
+    Status status = Status::InProgress;
+    int winner = -1;
+};
+
+// ממשק משותף לכל המשחקים. השרת ידבר רק איתו.
+class Game {
+public:
+    virtual ~Game() = default;
+    virtual int playerCount() const = 0;
+    virtual int currentPlayer() const = 0;
+    virtual bool isLegal(int player, const Move& move) const = 0;
+    // מבצע את המהלך אם הוא חוקי ומחזיר true. אחרת לא משנה כלום ומחזיר false.
+    virtual bool apply(int player, const Move& move) = 0;
+    virtual Result result() const = 0;
+};
