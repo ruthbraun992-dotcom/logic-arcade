@@ -5,12 +5,15 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 add_executable(server src/main.cpp)
 
-add_library(games_core STATIC src/tictactoe.cpp)
+add_library(games_core STATIC src/tictactoe.cpp src/protocol.cpp)
 target_include_directories(games_core PUBLIC src)
+
+target_include_directories(games_core PUBLIC third_party/json/include)
 
 target_include_directories(server PRIVATE
     third_party/Crow/include
-    third_party/asio/asio/include)
+    third_party/asio/asio/include
+    third_party/json/include)
 
 target_compile_definitions(server PRIVATE
     ASIO_STANDALONE
@@ -26,5 +29,6 @@ endif()
 
 add_subdirectory(third_party/Catch2)
 
-add_executable(tests tests/tictactoe_tests.cpp)
+add_executable(tests tests/tictactoe_tests.cpp
+tests/protocol_tests.cpp)
 target_link_libraries(tests PRIVATE games_core Catch2::Catch2WithMain)
