@@ -5,8 +5,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 add_executable(server src/main.cpp)
 
-add_library(games_core STATIC src/tictactoe.cpp src/protocol.cpp)
+add_library(games_core STATIC src/tictactoe.cpp src/protocol.cpp src/room.cpp)
 target_include_directories(games_core PUBLIC src)
+target_link_libraries(server PRIVATE games_core)
 
 target_include_directories(games_core PUBLIC third_party/json/include)
 
@@ -29,6 +30,7 @@ endif()
 
 add_subdirectory(third_party/Catch2)
 
-add_executable(tests tests/tictactoe_tests.cpp
-tests/protocol_tests.cpp)
+add_executable(tests tests/tictactoe_tests.cpp 
+        tests/protocol_tests.cpp tests/room_tests.cpp)
+
 target_link_libraries(tests PRIVATE games_core Catch2::Catch2WithMain)

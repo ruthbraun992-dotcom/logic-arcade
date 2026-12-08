@@ -21,4 +21,5 @@ std::optional<ClientMessage> parseClientMessage(const std::string& text);
 
 std::string makeJoinedMessage(int playerNumber);
 std::string makeErrorMessage(const std::string& reason);
-std::string makeStateMessage(const std::array<int, 9>& board, int playerToMove, const Result& result);
+std::string makeStateMessage(const std::array<int, 9>& board, int playerToMove, const Result& result,
+                             const std::array<std::string, 2>& playerNames = {});

@@ -1,21 +1,200 @@
-<!doctype html>
-<html lang="he" dir="rtl">
-<head><meta charset="utf-8"><title>שלב 1</title></head>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tic Tac Toe</title>
+<style>
+  body {
+    font-family: system-ui, sans-serif;
+    background: #f4f4f6;
+    color: #222;
+    margin: 0;
+    padding: 24px;
+  }
+  main {
+    max-width: 360px;
+    margin: 0 auto;
+    text-align: center;
+  }
+  #joinForm {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+  #displayNameInput {
+    flex: 1;
+    padding: 8px;
+    font-size: 16px;
+  }
+  button {
+    font-size: 16px;
+    cursor: pointer;
+  }
+  #board {
+    display: grid;
+    grid-template-columns: repeat(3, 100px);
+    grid-template-rows: repeat(3, 100px);
+    gap: 6px;
+    justify-content: center;
+    margin: 16px 0;
+  }
+  .cell {
+    font-size: 48px;
+    font-weight: bold;
+    background: #fff;
+    border: 2px solid #888;
+    border-radius: 8px;
+  }
+  .cell:hover {
+    background: #e8eefc;
+  }
+  #playersLine {
+    min-height: 1.4em;
+    font-weight: bold;
+  }
+  #statusLine {
+    min-height: 1.4em;
+    font-size: 18px;
+  }
+  #errorLine {
+    min-height: 1.4em;
+    color: #b00020;
+  }
+  [hidden] {
+    display: none !important;
+  }
+</style>
+</head>
 <body>
-  <h3>בדיקת חיבור</h3>
-  <input id="msg"> <button id="send">שלח</button>
-  <ul id="log"></ul>
-  <script>
-    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    const ws = new WebSocket(`${proto}://${location.host}/ws`);
-    const log = document.getElementById('log');
-    ws.onmessage = e => {
-      const li = document.createElement('li');
-      li.textContent = e.data;
-      log.appendChild(li);
-    };
-    document.getElementById('send').onclick =
-      () => ws.send(document.getElementById('msg').value);
-  </script>
+<main>
+  <h1>Tic Tac Toe</h1>
+  <form id="joinForm">
+    <input id="displayNameInput" maxlength="20" placeholder="Your name" autocomplete="off">
+    <button type="submit">Join</button>
+  </form>
+  <div id="playersLine"></div>
+  <div id="statusLine"></div>
+  <div id="board" hidden></div>
+  <div id="errorLine"></div>
+</main>
+<script>
+  const PLAYER_MARKS = ["X", "O"];
+  const EMPTY_CELL = -1;
+  const ERROR_TEXTS = {
+    "illegal move": "That move is not allowed.",
+    "waiting for an opponent": "Wait for an opponent before playing.",
+    "join before moving": "Join the game first.",
+    "already joined": "You already joined.",
+    "room is full": "The room is full.",
+    "invalid message": "The server did not understand the message."
+  };
+
+  const joinForm = document.getElementById("joinForm");
+  const displayNameInput = document.getElementById("displayNameInput");
+  const playersLine = document.getElementById("playersLine");
+  const statusLine = document.getElementById("statusLine");
+  const boardElement = document.getElementById("board");
+  const errorLine = document.getElementById("errorLine");
+
+  let socket = null;
+  let myPlayerNumber = null;
+  const cellButtons = [];
+
+  function buildBoard() {
+    for (let cellIndex = 0; cellIndex < 9; cellIndex++) {
+      const cellButton = document.createElement("button");
+      cellButton.className = "cell";
+      cellButton.addEventListener("click", () => sendMove(cellIndex));
+      boardElement.appendChild(cellButton);
+      cellButtons.push(cellButton);
+    }
+  }
+
+  function sendToServer(message) {
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify(message));
+    }
+  }
+
+  function sendMove(cellIndex) {
+    errorLine.textContent = "";
+    sendToServer({ type: "move", cell: cellIndex });
+  }
+
+  function statusTextFor(state) {
+    const opponentNumber = 1 - myPlayerNumber;
+    const opponentName = state.playerNames[opponentNumber];
+    if (!opponentName) return "Waiting for an opponent to join...";
+    if (state.status === "won") {
+      return state.winner === myPlayerNumber ? "You won!" : opponentName + " won.";
+    }
+    if (state.status === "draw") return "It's a draw.";
+    if (state.playerToMove === myPlayerNumber) return "Your turn (" + PLAYER_MARKS[myPlayerNumber] + ")";
+    return "Waiting for " + opponentName + "...";
+  }
+
+  function playersTextFor(state) {
+    const firstName = state.playerNames[0];
+    const secondName = state.playerNames[1];
+    if (!firstName || !secondName) return "";
+    return firstName + " (X) vs " + secondName + " (O)";
+  }
+
+  function renderState(state) {
+    for (let cellIndex = 0; cellIndex < 9; cellIndex++) {
+      const cellOwner = state.board[cellIndex];
+      cellButtons[cellIndex].textContent = cellOwner === EMPTY_CELL ? "" : PLAYER_MARKS[cellOwner];
+    }
+    playersLine.textContent = playersTextFor(state);
+    statusLine.textContent = statusTextFor(state);
+  }
+
+  function handleServerMessage(message) {
+    if (message.type === "joined") {
+      myPlayerNumber = message.playerNumber;
+      joinForm.hidden = true;
+      boardElement.hidden = false;
+      errorLine.textContent = "";
+    } else if (message.type === "state") {
+      if (myPlayerNumber !== null) renderState(message);
+    } else if (message.type === "error") {
+      errorLine.textContent = ERROR_TEXTS[message.reason] || message.reason;
+    }
+  }
+
+  function connect() {
+    const protocol = location.protocol === "https:" ? "wss" : "ws";
+    socket = new WebSocket(protocol + "://" + location.host + "/ws");
+    socket.addEventListener("open", () => {
+      statusLine.textContent = "Enter your name and join.";
+    });
+    socket.addEventListener("close", () => {
+      joinForm.hidden = true;
+      statusLine.textContent = "Disconnected. Refresh the page to reconnect.";
+    });
+    socket.addEventListener("message", (event) => {
+      try {
+        handleServerMessage(JSON.parse(event.data));
+      } catch (parseError) {
+        errorLine.textContent = "Received an unreadable message from the server.";
+      }
+    });
+  }
+
+  joinForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const displayName = displayNameInput.value.trim();
+    if (!displayName) {
+      errorLine.textContent = "Please enter a name.";
+      return;
+    }
+    errorLine.textContent = "";
+    sendToServer({ type: "join", displayName: displayName });
+  });
+
+  buildBoard();
+  connect();
+</script>
 </body>
 </html>

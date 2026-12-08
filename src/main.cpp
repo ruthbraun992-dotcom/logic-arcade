@@ -1,11 +1,22 @@
 #include "crow.h"
-#include <unordered_set>
 #include <mutex>
+#include <unordered_map>
+#include "room.hpp"
 
 int main() {
     crow::SimpleApp app;
-    std::unordered_set<crow::websocket::connection*> clients;
-    std::mutex clients_mutex;
+    std::mutex stateMutex;
+    Room room;
+    int nextConnectionId = 0;
+    std::unordered_map<crow::websocket::connection*, ConnectionId> idByConnection;
+    std::unordered_map<ConnectionId, crow::websocket::connection*> connectionById;
+
+    auto deliver = [&](const std::vector<Outgoing>& outgoing) {
+        for (const Outgoing& message : outgoing) {
+            auto found = connectionById.find(message.target);
+            if (found != connectionById.end()) found->second->send_text(message.text);
+        }
+    };
 
     CROW_ROUTE(app, "/")([] {
         crow::response res;
@@ -15,22 +26,29 @@ int main() {
 
     CROW_WEBSOCKET_ROUTE(app, "/ws")
         .onopen([&](crow::websocket::connection& conn) {
-            std::lock_guard<std::mutex> lock(clients_mutex);
-            clients.insert(&conn);
-            CROW_LOG_INFO << "connected, total=" << clients.size();
+            std::lock_guard<std::mutex> lock(stateMutex);
+            ConnectionId id = nextConnectionId++;
+            idByConnection[&conn] = id;
+            connectionById[id] = &conn;
+            CROW_LOG_INFO << "connected, id=" << id << ", total=" << connectionById.size();
         })
-        .onclose([&](crow::websocket::connection& conn,
-                     const std::string&, uint16_t) {
-            std::lock_guard<std::mutex> lock(clients_mutex);
-            clients.erase(&conn);
-            CROW_LOG_INFO << "closed, total=" << clients.size();
+        .onclose([&](crow::websocket::connection& conn, const std::string&, uint16_t) {
+            std::lock_guard<std::mutex> lock(stateMutex);
+            auto found = idByConnection.find(&conn);
+            if (found == idByConnection.end()) return;
+            ConnectionId id = found->second;
+            idByConnection.erase(found);
+            connectionById.erase(id);
+            CROW_LOG_INFO << "closed, id=" << id << ", total=" << connectionById.size();
+            deliver(room.handleDisconnect(id));
         })
-        .onmessage([&](crow::websocket::connection&,
-                       const std::string& data, bool is_binary) {
-            std::lock_guard<std::mutex> lock(clients_mutex);
-            CROW_LOG_INFO << "msg: " << data;
-            if (is_binary) return;
-            for (auto* c : clients) c->send_text(data);
+        .onmessage([&](crow::websocket::connection& conn, const std::string& data, bool isBinary) {
+            if (isBinary) return;
+            std::lock_guard<std::mutex> lock(stateMutex);
+            auto found = idByConnection.find(&conn);
+            if (found == idByConnection.end()) return;
+            CROW_LOG_INFO << "msg from " << found->second << ": " << data;
+            deliver(room.handleMessage(found->second, data));
         });
 
     app.bindaddr("127.0.0.1").port(8080).run();

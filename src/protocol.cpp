@@ -47,7 +47,8 @@ std::string makeErrorMessage(const std::string& reason) {
     return json{{"type", "error"}, {"reason", reason}}.dump();
 }
 
-std::string makeStateMessage(const std::array<int, 9>& board, int playerToMove, const Result& result) {
+std::string makeStateMessage(const std::array<int, 9>& board, int playerToMove, const Result& result,
+                             const std::array<std::string, 2>& playerNames) {
     std::string status = "inProgress";
     if (result.status == Status::Won) status = "won";
     if (result.status == Status::Draw) status = "draw";
@@ -56,6 +57,7 @@ std::string makeStateMessage(const std::array<int, 9>& board, int playerToMove, 
         {"board", board},
         {"playerToMove", playerToMove},
         {"status", status},
-        {"winner", result.winner}
-    }.dump();
+        {"winner", result.winner},
+        {"playerNames", playerNames}
+      }.dump();
 }
