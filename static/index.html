@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head><meta charset="utf-8"><title>שלב 1</title></head>
+<body>
+  <h3>בדיקת חיבור</h3>
+  <input id="msg"> <button id="send">שלח</button>
+  <ul id="log"></ul>
+  <script>
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    const ws = new WebSocket(`${proto}://${location.host}/ws`);
+    const log = document.getElementById('log');
+    ws.onmessage = e => {
+      const li = document.createElement('li');
+      li.textContent = e.data;
+      log.appendChild(li);
+    };
+    document.getElementById('send').onclick =
+      () => ws.send(document.getElementById('msg').value);
+  </script>
+</body>
+</html>
