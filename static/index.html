@@ -57,9 +57,19 @@
     min-height: 1.4em;
     font-size: 18px;
   }
-  #errorLine {
+    #errorLine {
     min-height: 1.4em;
     color: #b00020;
+  }
+  #inviteArea {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+  #inviteLinkInput {
+    flex: 1;
+    padding: 8px;
+    font-size: 14px;
   }
   [hidden] {
     display: none !important;
@@ -71,8 +81,12 @@
   <h1>Tic Tac Toe</h1>
   <form id="joinForm">
     <input id="displayNameInput" maxlength="20" placeholder="Your name" autocomplete="off">
-    <button type="submit">Join</button>
+    <button id="submitButton" type="submit">Join</button>
   </form>
+  <div id="inviteArea" hidden>
+    <input id="inviteLinkInput" readonly>
+    <button id="copyButton" type="button">Copy</button>
+  </div>
   <div id="playersLine"></div>
   <div id="statusLine"></div>
   <div id="board" hidden></div>
@@ -87,6 +101,9 @@
     "join before moving": "Join the game first.",
     "already joined": "You already joined.",
     "room is full": "The room is full.",
+    "room not found": "This room does not exist.",
+    "already in a room": "You are already in a room.",
+    "create or join a room first": "Create or join a room first.",
     "invalid message": "The server did not understand the message."
   };
 
@@ -96,7 +113,12 @@
   const statusLine = document.getElementById("statusLine");
   const boardElement = document.getElementById("board");
   const errorLine = document.getElementById("errorLine");
+  const submitButton = document.getElementById("submitButton");
+  const inviteArea = document.getElementById("inviteArea");
+  const inviteLinkInput = document.getElementById("inviteLinkInput");
+  const copyButton = document.getElementById("copyButton");
 
+  const roomIdFromUrl = new URLSearchParams(location.search).get("room");
   let socket = null;
   let myPlayerNumber = null;
   const cellButtons = [];
@@ -156,6 +178,9 @@
       joinForm.hidden = true;
       boardElement.hidden = false;
       errorLine.textContent = "";
+    } else if (message.type === "room_created") {
+      inviteLinkInput.value = location.origin + location.pathname + "?room=" + message.roomId;
+      inviteArea.hidden = false;
     } else if (message.type === "state") {
       if (myPlayerNumber !== null) renderState(message);
     } else if (message.type === "error") {
@@ -190,11 +215,26 @@
       return;
     }
     errorLine.textContent = "";
-    sendToServer({ type: "join", displayName: displayName });
+    if (roomIdFromUrl) {
+      sendToServer({ type: "join_room", roomId: roomIdFromUrl, displayName: displayName });
+    } else {
+      sendToServer({ type: "create_room", displayName: displayName });
+    }
+  });
+
+   copyButton.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(inviteLinkInput.value);
+      copyButton.textContent = "Copied";
+    } catch (copyError) {
+      inviteLinkInput.select();
+      errorLine.textContent = "Press Ctrl+C to copy the link.";
+    }
   });
 
   buildBoard();
   connect();
+  submitButton.textContent = roomIdFromUrl ? "Join" : "Create room";
 </script>
 </body>
 </html>

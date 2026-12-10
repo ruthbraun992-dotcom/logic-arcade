@@ -5,7 +5,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 add_executable(server src/main.cpp)
 
-add_library(games_core STATIC src/tictactoe.cpp src/protocol.cpp src/room.cpp src/room_manager.cpp)target_include_directories(games_core PUBLIC src)
+add_library(games_core STATIC src/tictactoe.cpp src/protocol.cpp src/room.cpp src/room_manager.cpp)
+target_include_directories(games_core PUBLIC src)
 target_link_libraries(server PRIVATE games_core)
 
 target_include_directories(games_core PUBLIC third_party/json/include)
