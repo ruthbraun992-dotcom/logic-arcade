@@ -4,6 +4,7 @@
 #include <vector>
 #include "room.hpp"
 
+inline constexpr std::size_t kMaxRooms = 1000;
 class RoomManager {
 public:
     std::vector<Outgoing> handleMessage(ConnectionId sender, const std::string& text);

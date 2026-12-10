@@ -150,3 +150,44 @@ TEST_CASE("disconnecting an unknown connection does nothing") {
     RoomManager manager;
     CHECK(manager.handleDisconnect(99).empty());
 }
+
+TEST_CASE("creating a room above the limit is rejected") {
+    RoomManager manager;
+    for (std::size_t index = 0; index < kMaxRooms; ++index) {
+        manager.handleMessage(static_cast<ConnectionId>(index + 1), createRoomText("Player"));
+    }
+    ConnectionId extraConnection = static_cast<ConnectionId>(kMaxRooms + 1);
+
+    std::vector<Outgoing> outgoing = manager.handleMessage(extraConnection, createRoomText("Late"));
+
+    REQUIRE(outgoing.size() == 1);
+    CHECK(outgoing[0].target == extraConnection);
+    CHECK(reasonOf(outgoing[0]) == "all rooms are full, please try again later");
+}
+
+TEST_CASE("a room slot is freed when its last player disconnects") {
+    RoomManager manager;
+    for (std::size_t index = 0; index < kMaxRooms; ++index) {
+        manager.handleMessage(static_cast<ConnectionId>(index + 1), createRoomText("Player"));
+    }
+    manager.handleDisconnect(1);
+    ConnectionId extraConnection = static_cast<ConnectionId>(kMaxRooms + 1);
+
+    std::vector<Outgoing> outgoing = manager.handleMessage(extraConnection, createRoomText("Late"));
+
+    REQUIRE(outgoing.size() == 3);
+    CHECK(typeOf(outgoing[0]) == "room_created");
+}
+
+TEST_CASE("an empty room is deleted after all its players disconnect") {
+    RoomManager manager;
+    std::string roomId = roomIdFrom(manager.handleMessage(1, createRoomText("A")));
+    manager.handleMessage(2, joinRoomText(roomId, "B"));
+
+    manager.handleDisconnect(1);
+    manager.handleDisconnect(2);
+    std::vector<Outgoing> outgoing = manager.handleMessage(3, joinRoomText(roomId, "C"));
+
+    REQUIRE(outgoing.size() == 1);
+    CHECK(reasonOf(outgoing[0]) == "room not found");
+}

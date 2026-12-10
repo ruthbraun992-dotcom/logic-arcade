@@ -19,6 +19,10 @@ bool Room::bothSeatsTaken() const {
     return seats_[0].has_value() && seats_[1].has_value();
 }
 
+bool Room::isEmpty() const {
+    return !seats_[0].has_value() && !seats_[1].has_value();
+}
+
 std::vector<Outgoing> Room::stateForAllPlayers() const {
     std::array<int, 9> board;
     for (int cellIndex = 0; cellIndex < 9; ++cellIndex) {

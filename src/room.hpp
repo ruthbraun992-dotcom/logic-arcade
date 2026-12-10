@@ -20,6 +20,7 @@ public:
     std::vector<Outgoing> handleJoin(ConnectionId sender, const JoinRequest& request);
     std::vector<Outgoing> handleMove(ConnectionId sender, const MoveRequest& request);
     bool bothSeatsTaken() const;
+    bool isEmpty() const;
     
 private:
     struct Seat {

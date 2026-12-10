@@ -25,6 +25,7 @@ std::string RoomManager::generateRoomId() const {
 
 std::vector<Outgoing> RoomManager::handleCreateRoom(ConnectionId sender, const JoinRequest& request) {
     if (roomIdByConnection_.count(sender) > 0) return {errorTo(sender, "already in a room")};
+    if (rooms_.size() >= kMaxRooms) return {errorTo(sender, "all rooms are full, please try again later")};
 
     std::string roomId = generateRoomId();
     roomIdByConnection_[sender] = roomId;
@@ -67,7 +68,10 @@ std::vector<Outgoing> RoomManager::handleMessage(ConnectionId sender, const std:
 std::vector<Outgoing> RoomManager::handleDisconnect(ConnectionId connection) {
     auto found = roomIdByConnection_.find(connection);
     if (found == roomIdByConnection_.end()) return {};
-    std::vector<Outgoing> outgoing = rooms_.at(found->second).handleDisconnect(connection);
+    const std::string roomId = found->second;
+    Room& room = rooms_.at(roomId);
+    std::vector<Outgoing> outgoing = room.handleDisconnect(connection);
+    if (room.isEmpty()) rooms_.erase(roomId);
     roomIdByConnection_.erase(found);
     return outgoing;
 }
