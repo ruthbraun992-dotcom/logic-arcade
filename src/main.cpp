@@ -1,12 +1,13 @@
 #include "crow.h"
 #include <mutex>
 #include <unordered_map>
-#include "room.hpp"
+// #include "room.hpp"
+#include "room_manager.hpp"
 
 int main() {
     crow::SimpleApp app;
     std::mutex stateMutex;
-    Room room;
+    RoomManager roomManager;
     int nextConnectionId = 0;
     std::unordered_map<crow::websocket::connection*, ConnectionId> idByConnection;
     std::unordered_map<ConnectionId, crow::websocket::connection*> connectionById;
@@ -40,7 +41,7 @@ int main() {
             idByConnection.erase(found);
             connectionById.erase(id);
             CROW_LOG_INFO << "closed, id=" << id << ", total=" << connectionById.size();
-            deliver(room.handleDisconnect(id));
+            deliver(roomManager.handleDisconnect(id));
         })
         .onmessage([&](crow::websocket::connection& conn, const std::string& data, bool isBinary) {
             if (isBinary) return;
@@ -48,8 +49,7 @@ int main() {
             auto found = idByConnection.find(&conn);
             if (found == idByConnection.end()) return;
             CROW_LOG_INFO << "msg from " << found->second << ": " << data;
-            deliver(room.handleMessage(found->second, data));
-        });
+            deliver(roomManager.handleMessage(found->second, data));        });
 
     app.bindaddr("127.0.0.1").port(8080).run();
 }

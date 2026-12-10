@@ -5,6 +5,19 @@ using nlohmann::json;
 
 namespace {
 const size_t kMaxDisplayNameLength = 20;
+
+
+std::optional<std::string> readDisplayName(const json& parsed) {
+    if (!parsed.contains("displayName") || !parsed["displayName"].is_string()) {
+        return std::nullopt;
+    }
+    std::string displayName = parsed["displayName"];
+    if (displayName.empty() || displayName.size() > kMaxDisplayNameLength) {
+        return std::nullopt;
+    }
+    return displayName;
+}
+
 }
 
 std::optional<ClientMessage> parseClientMessage(const std::string& text) {
@@ -16,15 +29,24 @@ std::optional<ClientMessage> parseClientMessage(const std::string& text) {
     ClientMessage message;
     const std::string type = parsed["type"];
 
-    if (type == "join") {
-        if (!parsed.contains("displayName") || !parsed["displayName"].is_string()) {
+        if (type == "join" || type == "create_room") {
+        std::optional<std::string> displayName = readDisplayName(parsed);
+        if (!displayName) return std::nullopt;
+        if (type == "join") {
+            message.join = JoinRequest{*displayName};
+        } else {
+            message.createRoom = JoinRequest{*displayName};
+        }
+        return message;
+    }
+
+    if (type == "join_room") {
+        std::optional<std::string> displayName = readDisplayName(parsed);
+        if (!displayName) return std::nullopt;
+        if (!parsed.contains("roomId") || !parsed["roomId"].is_string()) {
             return std::nullopt;
         }
-        std::string displayName = parsed["displayName"];
-        if (displayName.empty() || displayName.size() > kMaxDisplayNameLength) {
-            return std::nullopt;
-        }
-        message.join = JoinRequest{displayName};
+        message.joinRoom = JoinRoomRequest{parsed["roomId"].get<std::string>(), *displayName};
         return message;
     }
 
@@ -41,6 +63,10 @@ std::optional<ClientMessage> parseClientMessage(const std::string& text) {
 
 std::string makeJoinedMessage(int playerNumber) {
     return json{{"type", "joined"}, {"playerNumber", playerNumber}}.dump();
+}
+
+std::string makeRoomCreatedMessage(const std::string& roomId) {
+    return json{{"type", "room_created"}, {"roomId", roomId}}.dump();
 }
 
 std::string makeErrorMessage(const std::string& reason) {

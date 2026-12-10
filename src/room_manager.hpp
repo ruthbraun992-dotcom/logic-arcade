@@ -1,0 +1,20 @@
+#pragma once
+#include <string>
+#include <unordered_map>
+#include <vector>
+#include "room.hpp"
+
+class RoomManager {
+public:
+    std::vector<Outgoing> handleMessage(ConnectionId sender, const std::string& text);
+    std::vector<Outgoing> handleDisconnect(ConnectionId connection);
+
+private:
+    std::vector<Outgoing> handleCreateRoom(ConnectionId sender, const JoinRequest& request);
+    std::vector<Outgoing> handleJoinRoom(ConnectionId sender, const JoinRoomRequest& request);
+    std::vector<Outgoing> handleMove(ConnectionId sender, const MoveRequest& request);
+    std::string generateRoomId() const;
+
+    std::unordered_map<std::string, Room> rooms_;
+    std::unordered_map<ConnectionId, std::string> roomIdByConnection_;
+};

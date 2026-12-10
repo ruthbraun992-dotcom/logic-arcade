@@ -17,7 +17,10 @@ class Room {
 public:
     std::vector<Outgoing> handleMessage(ConnectionId sender, const std::string& text);
     std::vector<Outgoing> handleDisconnect(ConnectionId connection);
-
+    std::vector<Outgoing> handleJoin(ConnectionId sender, const JoinRequest& request);
+    std::vector<Outgoing> handleMove(ConnectionId sender, const MoveRequest& request);
+    bool bothSeatsTaken() const;
+    
 private:
     struct Seat {
         ConnectionId connection;
@@ -25,11 +28,8 @@ private:
     };
 
     std::optional<int> seatOf(ConnectionId connection) const;
-    bool bothSeatsTaken() const;
-    std::vector<Outgoing> handleJoin(ConnectionId sender, const JoinRequest& request);
-    std::vector<Outgoing> handleMove(ConnectionId sender, const MoveRequest& request);
     std::vector<Outgoing> stateForAllPlayers() const;
-
+    
     std::array<std::optional<Seat>, 2> seats_;
     TicTacToe game_;
 };
