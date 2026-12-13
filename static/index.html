@@ -57,7 +57,7 @@
     min-height: 1.4em;
     font-size: 18px;
   }
-    #errorLine {
+  #errorLine {
     min-height: 1.4em;
     color: #b00020;
   }
@@ -104,7 +104,9 @@
     "room not found": "This room does not exist.",
     "already in a room": "You are already in a room.",
     "create or join a room first": "Create or join a room first.",
-    "invalid message": "The server did not understand the message."
+    "invalid message": "The server did not understand the message.",
+    "seat not found": "Your previous seat is no longer available.",
+    "seat is still connected": "This seat is still connected elsewhere."
   };
 
   const joinForm = document.getElementById("joinForm");
@@ -121,6 +123,12 @@
   const roomIdFromUrl = new URLSearchParams(location.search).get("room");
   let socket = null;
   let myPlayerNumber = null;
+  const SEAT_STORAGE_KEY = "ticTacToeSeat";
+  const MAX_REJOIN_RETRIES = 3;
+  const REJOIN_RETRY_DELAY_MS = 1000;
+  let currentRoomId = roomIdFromUrl;
+  let rejoinPending = false;
+  let rejoinRetryCount = 0;
   const cellButtons = [];
 
   function buildBoard() {
@@ -139,6 +147,62 @@
     }
   }
 
+  function loadSavedSeat() {
+    try {
+      const savedText = sessionStorage.getItem(SEAT_STORAGE_KEY);
+      return savedText ? JSON.parse(savedText) : null;
+    } catch (storageError) {
+      return null;
+    }
+  }
+
+  function saveSeat(roomId, token) {
+    try {
+      sessionStorage.setItem(SEAT_STORAGE_KEY, JSON.stringify({ roomId: roomId, token: token }));
+    } catch (storageError) {
+      errorLine.textContent = "Could not save your seat in this browser.";
+    }
+  }
+
+  function clearSavedSeat() {
+    try {
+      sessionStorage.removeItem(SEAT_STORAGE_KEY);
+    } catch (storageError) {
+      errorLine.textContent = "Could not clear the saved seat.";
+    }
+  }
+
+  function showInviteLink(roomId) {
+    inviteLinkInput.value = location.origin + location.pathname + "?room=" + roomId;
+    inviteArea.hidden = false;
+  }
+
+  function showJoinForm() {
+    joinForm.hidden = false;
+    statusLine.textContent = "Enter your name and join.";
+  }
+
+  function sendRejoin(savedSeat) {
+    rejoinPending = true;
+    currentRoomId = savedSeat.roomId;
+    sendToServer({ type: "rejoin_room", roomId: savedSeat.roomId, token: savedSeat.token });
+  }
+
+  function handleRejoinError(reason) {
+    const savedSeat = loadSavedSeat();
+    if (reason === "seat is still connected" && savedSeat && rejoinRetryCount < MAX_REJOIN_RETRIES) {
+      rejoinRetryCount++;
+      setTimeout(() => sendRejoin(savedSeat), REJOIN_RETRY_DELAY_MS);
+      return;
+    }
+    rejoinPending = false;
+    rejoinRetryCount = 0;
+    clearSavedSeat();
+    currentRoomId = roomIdFromUrl;
+    showJoinForm();
+    errorLine.textContent = ERROR_TEXTS["seat not found"];
+  }
+
   function sendMove(cellIndex) {
     errorLine.textContent = "";
     sendToServer({ type: "move", cell: cellIndex });
@@ -152,6 +216,9 @@
       return state.winner === myPlayerNumber ? "You won!" : opponentName + " won.";
     }
     if (state.status === "draw") return "It's a draw.";
+    if (state.playersConnected && !state.playersConnected[opponentNumber]) {
+      return opponentName + " disconnected. Waiting for them to return...";
+    }
     if (state.playerToMove === myPlayerNumber) return "Your turn (" + PLAYER_MARKS[myPlayerNumber] + ")";
     return "Waiting for " + opponentName + "...";
   }
@@ -175,15 +242,22 @@
   function handleServerMessage(message) {
     if (message.type === "joined") {
       myPlayerNumber = message.playerNumber;
+      rejoinPending = false;
+      rejoinRetryCount = 0;
+      saveSeat(currentRoomId, message.token);
       joinForm.hidden = true;
       boardElement.hidden = false;
       errorLine.textContent = "";
+      if (!roomIdFromUrl) showInviteLink(currentRoomId);
     } else if (message.type === "room_created") {
-      inviteLinkInput.value = location.origin + location.pathname + "?room=" + message.roomId;
-      inviteArea.hidden = false;
+      currentRoomId = message.roomId;
     } else if (message.type === "state") {
       if (myPlayerNumber !== null) renderState(message);
     } else if (message.type === "error") {
+      if (rejoinPending) {
+        handleRejoinError(message.reason);
+        return;
+      }
       errorLine.textContent = ERROR_TEXTS[message.reason] || message.reason;
     }
   }
@@ -192,7 +266,15 @@
     const protocol = location.protocol === "https:" ? "wss" : "ws";
     socket = new WebSocket(protocol + "://" + location.host + "/ws");
     socket.addEventListener("open", () => {
-      statusLine.textContent = "Enter your name and join.";
+      const savedSeat = loadSavedSeat();
+      const seatMatchesPage = savedSeat && (!roomIdFromUrl || savedSeat.roomId === roomIdFromUrl);
+      if (seatMatchesPage) {
+        joinForm.hidden = true;
+        statusLine.textContent = "Reconnecting to your game...";
+        sendRejoin(savedSeat);
+      } else {
+        showJoinForm();
+      }
     });
     socket.addEventListener("close", () => {
       joinForm.hidden = true;
@@ -222,7 +304,7 @@
     }
   });
 
-   copyButton.addEventListener("click", async () => {
+  copyButton.addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(inviteLinkInput.value);
       copyButton.textContent = "Copied";

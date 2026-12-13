@@ -61,17 +61,41 @@ std::vector<Outgoing> RoomManager::handleMessage(ConnectionId sender, const std:
     if (!message) return {errorTo(sender, "invalid message")};
     if (message->createRoom) return handleCreateRoom(sender, *message->createRoom);
     if (message->joinRoom) return handleJoinRoom(sender, *message->joinRoom);
+    if (message->rejoinRoom) return handleRejoinRoom(sender, *message->rejoinRoom);
     if (message->move) return handleMove(sender, *message->move);
     return {errorTo(sender, "create or join a room first")};
 }
 
-std::vector<Outgoing> RoomManager::handleDisconnect(ConnectionId connection) {
+std::vector<Outgoing> RoomManager::handleDisconnect(ConnectionId connection, TimePoint now) {
     auto found = roomIdByConnection_.find(connection);
     if (found == roomIdByConnection_.end()) return {};
-    const std::string roomId = found->second;
-    Room& room = rooms_.at(roomId);
-    std::vector<Outgoing> outgoing = room.handleDisconnect(connection);
-    if (room.isEmpty()) rooms_.erase(roomId);
+    std::vector<Outgoing> outgoing = rooms_.at(found->second).handleDisconnect(connection, now);
     roomIdByConnection_.erase(found);
+    return outgoing;
+}
+
+std::vector<Outgoing> RoomManager::handleRejoinRoom(ConnectionId sender, const RejoinRoomRequest& request) {
+    if (roomIdByConnection_.count(sender) > 0) return {errorTo(sender, "already in a room")};
+
+    auto found = rooms_.find(request.roomId);
+    if (found == rooms_.end()) return {errorTo(sender, "room not found")};
+
+    Room& room = found->second;
+    std::vector<Outgoing> outgoing = room.handleRejoin(sender, request.token);
+    if (room.isSeated(sender)) roomIdByConnection_[sender] = request.roomId;
+    return outgoing;
+}
+
+std::vector<Outgoing> RoomManager::sweepExpiredSeats(TimePoint now) {
+    std::vector<Outgoing> outgoing;
+    for (auto roomEntry = rooms_.begin(); roomEntry != rooms_.end();) {
+        std::vector<Outgoing> roomMessages = roomEntry->second.releaseExpiredSeats(now);
+        outgoing.insert(outgoing.end(), roomMessages.begin(), roomMessages.end());
+        if (roomEntry->second.isEmpty()) {
+            roomEntry = rooms_.erase(roomEntry);
+        } else {
+            ++roomEntry;
+        }
+    }
     return outgoing;
 }

@@ -50,6 +50,14 @@ std::optional<ClientMessage> parseClientMessage(const std::string& text) {
         return message;
     }
 
+    if (type == "rejoin_room") {
+        if (!parsed.contains("roomId") || !parsed["roomId"].is_string()) return std::nullopt;
+        if (!parsed.contains("token") || !parsed["token"].is_string()) return std::nullopt;
+        message.rejoinRoom = RejoinRoomRequest{parsed["roomId"].get<std::string>(),
+                                               parsed["token"].get<std::string>()};
+        return message;
+    }
+
     if (type == "move") {
         if (!parsed.contains("cell") || !parsed["cell"].is_number_integer()) {
             return std::nullopt;
@@ -61,8 +69,8 @@ std::optional<ClientMessage> parseClientMessage(const std::string& text) {
     return std::nullopt;
 }
 
-std::string makeJoinedMessage(int playerNumber) {
-    return json{{"type", "joined"}, {"playerNumber", playerNumber}}.dump();
+std::string makeJoinedMessage(int playerNumber, const std::string& token) {
+    return json{{"type", "joined"}, {"playerNumber", playerNumber}, {"token", token}}.dump();
 }
 
 std::string makeRoomCreatedMessage(const std::string& roomId) {
@@ -74,7 +82,8 @@ std::string makeErrorMessage(const std::string& reason) {
 }
 
 std::string makeStateMessage(const std::array<int, 9>& board, int playerToMove, const Result& result,
-                             const std::array<std::string, 2>& playerNames) {
+                             const std::array<std::string, 2>& playerNames,
+                             const std::array<bool, 2>& playersConnected) {
     std::string status = "inProgress";
     if (result.status == Status::Won) status = "won";
     if (result.status == Status::Draw) status = "draw";
@@ -84,6 +93,7 @@ std::string makeStateMessage(const std::array<int, 9>& board, int playerToMove, 
         {"playerToMove", playerToMove},
         {"status", status},
         {"winner", result.winner},
-        {"playerNames", playerNames}
+        {"playerNames", playerNames},
+        {"playersConnected", playersConnected}
       }.dump();
 }

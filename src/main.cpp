@@ -1,7 +1,9 @@
 #include "crow.h"
 #include <mutex>
+#include <atomic>
+#include <chrono>
+#include <thread>
 #include <unordered_map>
-// #include "room.hpp"
 #include "room_manager.hpp"
 
 int main() {
@@ -51,5 +53,17 @@ int main() {
             CROW_LOG_INFO << "msg from " << found->second << ": " << data;
             deliver(roomManager.handleMessage(found->second, data));        });
 
+    std::atomic<bool> stopSweeper{false};
+    std::thread sweeper([&] {
+        while (!stopSweeper) {
+            std::this_thread::sleep_for(std::chrono::seconds(5));
+            std::lock_guard<std::mutex> lock(stateMutex);
+            deliver(roomManager.sweepExpiredSeats());
+        }
+    });
+
     app.bindaddr("127.0.0.1").port(8080).run();
+
+    stopSweeper = true;
+    sweeper.join();
 }

@@ -17,6 +17,10 @@ std::string moveText(int cell) {
     return json{{"type", "move"}, {"cell", cell}}.dump();
 }
 
+std::string rejoinRoomText(const std::string& roomId, const std::string& token) {
+    return json{{"type", "rejoin_room"}, {"roomId", roomId}, {"token", token}}.dump();
+}
+
 std::string typeOf(const Outgoing& message) {
     json parsed = json::parse(message.text);
     return parsed["type"].get<std::string>();
@@ -31,6 +35,13 @@ std::string roomIdFrom(const std::vector<Outgoing>& outgoing) {
     for (const Outgoing& message : outgoing) {
         json parsed = json::parse(message.text);
         if (parsed["type"] == "room_created") return parsed["roomId"].get<std::string>();
+    }
+    return "";
+}
+std::string tokenFrom(const std::vector<Outgoing>& outgoing) {
+    for (const Outgoing& message : outgoing) {
+        json parsed = json::parse(message.text);
+        if (parsed["type"] == "joined") return parsed["token"].get<std::string>();
     }
     return "";
 }
@@ -133,19 +144,6 @@ TEST_CASE("a move in one room does not reach the other room") {
     }
 }
 
-TEST_CASE("disconnecting frees the seat for a new player") {
-    RoomManager manager;
-    std::string roomId = roomIdFrom(manager.handleMessage(1, createRoomText("A")));
-    manager.handleMessage(2, joinRoomText(roomId, "B"));
-
-    manager.handleDisconnect(2);
-    std::vector<Outgoing> outgoing = manager.handleMessage(3, joinRoomText(roomId, "C"));
-
-    REQUIRE(outgoing.size() == 3);
-    CHECK(outgoing[0].target == 3);
-    CHECK(typeOf(outgoing[0]) == "joined");
-}
-
 TEST_CASE("disconnecting an unknown connection does nothing") {
     RoomManager manager;
     CHECK(manager.handleDisconnect(99).empty());
@@ -164,13 +162,46 @@ TEST_CASE("creating a room above the limit is rejected") {
     CHECK(outgoing[0].target == extraConnection);
     CHECK(reasonOf(outgoing[0]) == "all rooms are full, please try again later");
 }
+TEST_CASE("a disconnected seat stays reserved until the hold duration passes") {
+    RoomManager manager;
+    std::string roomId = roomIdFrom(manager.handleMessage(1, createRoomText("A")));
+    manager.handleMessage(2, joinRoomText(roomId, "B"));
+    const TimePoint disconnectTime = Clock::now();
+    manager.handleDisconnect(2, disconnectTime);
 
-TEST_CASE("a room slot is freed when its last player disconnects") {
+    std::vector<Outgoing> whileReserved = manager.handleMessage(3, joinRoomText(roomId, "C"));
+    REQUIRE(whileReserved.size() == 1);
+    CHECK(reasonOf(whileReserved[0]) == "room is full");
+
+    manager.sweepExpiredSeats(disconnectTime + kSeatHoldDuration);
+    std::vector<Outgoing> afterExpiry = manager.handleMessage(3, joinRoomText(roomId, "C"));
+    REQUIRE(afterExpiry.size() == 3);
+    CHECK(typeOf(afterExpiry[0]) == "joined");
+}
+
+TEST_CASE("rejoining with the token returns the player to the same seat") {
+    RoomManager manager;
+    std::vector<Outgoing> created = manager.handleMessage(1, createRoomText("A"));
+    std::string roomId = roomIdFrom(created);
+    std::string token = tokenFrom(created);
+    manager.handleMessage(2, joinRoomText(roomId, "B"));
+    manager.handleDisconnect(1);
+
+    std::vector<Outgoing> outgoing = manager.handleMessage(5, rejoinRoomText(roomId, token));
+    REQUIRE(outgoing.size() == 3);
+    CHECK(outgoing[0].target == 5);
+    CHECK(typeOf(outgoing[0]) == "joined");
+    CHECK(manager.handleMessage(5, moveText(0)).size() == 2);
+}
+
+TEST_CASE("a room slot is freed when its last seat expires") {
     RoomManager manager;
     for (std::size_t index = 0; index < kMaxRooms; ++index) {
         manager.handleMessage(static_cast<ConnectionId>(index + 1), createRoomText("Player"));
     }
-    manager.handleDisconnect(1);
+    const TimePoint disconnectTime = Clock::now();
+    manager.handleDisconnect(1, disconnectTime);
+    manager.sweepExpiredSeats(disconnectTime + kSeatHoldDuration);
     ConnectionId extraConnection = static_cast<ConnectionId>(kMaxRooms + 1);
 
     std::vector<Outgoing> outgoing = manager.handleMessage(extraConnection, createRoomText("Late"));
@@ -179,13 +210,15 @@ TEST_CASE("a room slot is freed when its last player disconnects") {
     CHECK(typeOf(outgoing[0]) == "room_created");
 }
 
-TEST_CASE("an empty room is deleted after all its players disconnect") {
+TEST_CASE("an empty room is deleted after all its seats expire") {
     RoomManager manager;
     std::string roomId = roomIdFrom(manager.handleMessage(1, createRoomText("A")));
     manager.handleMessage(2, joinRoomText(roomId, "B"));
+    const TimePoint disconnectTime = Clock::now();
+    manager.handleDisconnect(1, disconnectTime);
+    manager.handleDisconnect(2, disconnectTime);
+    manager.sweepExpiredSeats(disconnectTime + kSeatHoldDuration);
 
-    manager.handleDisconnect(1);
-    manager.handleDisconnect(2);
     std::vector<Outgoing> outgoing = manager.handleMessage(3, joinRoomText(roomId, "C"));
 
     REQUIRE(outgoing.size() == 1);
