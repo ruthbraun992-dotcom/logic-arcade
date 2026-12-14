@@ -16,6 +16,12 @@ struct JoinRoomRequest {
 
 struct TakeOverSeatRequest {};
 
+struct WatchRoomRequest {
+    std::string roomId;
+};
+
+struct PlayRequest {};
+
 struct RegisterRequest {
     std::string username;
     std::string password;
@@ -48,6 +54,8 @@ struct ClientMessage {
     std::optional<LoginRequest> login;
     std::optional<ResumeSessionRequest> resumeSession;
     std::optional<LogoutRequest> logout;
+    std::optional<WatchRoomRequest> watchRoom;
+    std::optional<PlayRequest> play;
 };
 
 std::optional<ClientMessage> parseClientMessage(const std::string& text);
@@ -55,10 +63,13 @@ std::optional<ClientMessage> parseClientMessage(const std::string& text);
 std::string makeJoinedMessage(int playerNumber, const std::string& roomId = "");
 std::string makeSeatElsewhereMessage(const std::string& roomId);
 std::string makeMovedElsewhereMessage();
+std::string makeSpectatingMessage(const std::string& roomId);
+std::string makeRoomClosedMessage();
 std::string makeRoomCreatedMessage(const std::string& roomId);
 std::string makeLoggedInMessage(const std::string& username, const std::string& sessionToken);
 std::string makeLoggedOutMessage();
 std::string makeErrorMessage(const std::string& reason);
 std::string makeStateMessage(const std::array<int, 9>& board, int playerToMove, const Result& result,
                              const std::array<std::string, 2>& playerNames = {},
-                             const std::array<bool, 2>& playersConnected = {true, true});
+                             const std::array<bool, 2>& playersConnected = {true, true},
+                             int spectatorCount = 0);

@@ -25,6 +25,7 @@ const ConnectionId kDad = 10;
 const ConnectionId kMom = 11;
 const ConnectionId kThirdVisitor = 12;
 const ConnectionId kNewDadConnection = 13;
+const ConnectionId kGrandma = 14;
 }
 
 TEST_CASE("first joiner gets seat 0 and second gets seat 1 with names in state") {
@@ -166,4 +167,60 @@ TEST_CASE("a seat is released only after the hold duration and the game is reset
 
     auto newJoin = room.handleMessage(kThirdVisitor, joinText("Guest"));
     REQUIRE(messagesTo(newJoin, kThirdVisitor)[0]["playerNumber"] == 0);
+}
+TEST_CASE("a spectator gets the state and the players see the spectator count") {
+    Room room("abc");
+    room.handleMessage(kDad, joinText("Dad"));
+    room.handleMessage(kMom, joinText("Mom"));
+
+    auto outgoing = room.addSpectator(kGrandma);
+    auto toGrandma = messagesTo(outgoing, kGrandma);
+    REQUIRE(toGrandma.size() == 2);
+    CHECK(toGrandma[0]["type"] == "spectating");
+    CHECK(toGrandma[0]["roomId"] == "abc");
+    CHECK(toGrandma[1]["playerNames"][1] == "Mom");
+    CHECK(messagesTo(outgoing, kDad)[0]["spectatorCount"] == 1);
+    CHECK(room.hasSpectator(kGrandma));
+}
+
+TEST_CASE("a spectator cannot move and a repeated watch is rejected") {
+    Room room;
+    room.handleMessage(kDad, joinText("Dad"));
+    room.handleMessage(kMom, joinText("Mom"));
+    room.addSpectator(kGrandma);
+
+    CHECK(messagesTo(room.handleMove(kGrandma, MoveRequest{Move{{4}}}), kGrandma)[0]["reason"] ==
+          "spectators cannot move");
+    CHECK(messagesTo(room.addSpectator(kGrandma), kGrandma)[0]["reason"] == "already joined");
+    CHECK(messagesTo(room.addSpectator(kDad), kDad)[0]["reason"] == "already joined");
+}
+
+TEST_CASE("a disconnected spectator is removed and the count drops") {
+    Room room;
+    room.handleMessage(kDad, joinText("Dad"));
+    room.addSpectator(kGrandma);
+
+    auto outgoing = room.handleDisconnect(kGrandma);
+    REQUIRE(outgoing.size() == 1);
+    CHECK(messagesTo(outgoing, kDad)[0]["spectatorCount"] == 0);
+    CHECK_FALSE(room.hasSpectator(kGrandma));
+}
+
+TEST_CASE("a spectator takes a free seat only when one exists") {
+    Room room;
+    room.handleMessage(kDad, joinText("Dad"));
+    room.handleMessage(kMom, joinText("Mom"));
+    room.addSpectator(kGrandma);
+    CHECK(messagesTo(room.seatSpectator(kGrandma, "Grandma"), kGrandma)[0]["reason"] == "room is full");
+
+    const TimePoint disconnectTime = Clock::now();
+    room.handleDisconnect(kMom, disconnectTime);
+    room.releaseExpiredSeats(disconnectTime + kSeatHoldDuration);
+
+    auto outgoing = room.seatSpectator(kGrandma, "Grandma");
+    auto toGrandma = messagesTo(outgoing, kGrandma);
+    REQUIRE(toGrandma[0]["type"] == "joined");
+    CHECK(toGrandma[0]["playerNumber"] == 1);
+    CHECK_FALSE(room.hasSpectator(kGrandma));
+    CHECK(room.spectators().empty());
 }

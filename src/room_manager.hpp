@@ -19,10 +19,15 @@ public:
 private:
     std::vector<Outgoing> handleCreateRoom(ConnectionId sender);
     std::vector<Outgoing> handleJoinRoom(ConnectionId sender, const JoinRoomRequest& request);
+    std::vector<Outgoing> handleWatchRoom(ConnectionId sender, const WatchRoomRequest& request);
+    std::vector<Outgoing> handlePlay(ConnectionId sender);
     std::vector<Outgoing> handleTakeOverSeat(ConnectionId sender);
     std::vector<Outgoing> handleMove(ConnectionId sender, const MoveRequest& request);
     std::vector<Outgoing> returnToSeat(ConnectionId sender, const std::string& accountName,
                                        const std::string& roomId);
+    std::vector<Outgoing> watchRoom(ConnectionId sender, const std::string& roomId);
+    std::vector<Outgoing> leaveSpectating(ConnectionId connection);
+    bool isSpectating(ConnectionId connection) const;
     std::optional<std::string> findRoomOfAccount(const std::string& accountName) const;
     std::string generateRoomId() const;
 

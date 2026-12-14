@@ -32,6 +32,14 @@ std::string takeOverText() {
     return json{{"type", "take_over_seat"}}.dump();
 }
 
+std::string watchRoomText(const std::string& roomId) {
+    return json{{"type", "watch_room"}, {"roomId", roomId}}.dump();
+}
+
+std::string playText() {
+    return json{{"type", "play"}}.dump();
+}
+
 std::string typeOf(const Outgoing& message) {
     json parsed = json::parse(message.text);
     return parsed["type"].get<std::string>();
@@ -91,16 +99,17 @@ TEST_CASE("joining a missing room is rejected") {
     CHECK(reasonOf(outgoing[0]) == "room not found");
 }
 
-TEST_CASE("joining a full room is rejected") {
+TEST_CASE("joining a full room makes you a spectator") {
     RoomManager manager;
     std::string roomId = roomIdFrom(createRoom(manager, 1, "A"));
     joinRoom(manager, 2, roomId, "B");
 
     std::vector<Outgoing> outgoing = joinRoom(manager, 3, roomId, "C");
 
-    REQUIRE(outgoing.size() == 1);
+    REQUIRE(outgoing.size() == 4);
     CHECK(outgoing[0].target == 3);
-    CHECK(reasonOf(outgoing[0]) == "room is full");
+    CHECK(typeOf(outgoing[0]) == "spectating");
+    CHECK(json::parse(outgoing[1].text)["spectatorCount"] == 1);
 }
 
 TEST_CASE("a connection cannot create or join a second room") {
@@ -175,11 +184,11 @@ TEST_CASE("a disconnected seat stays reserved until the hold duration passes") {
     manager.handleDisconnect(2, disconnectTime);
 
     std::vector<Outgoing> whileReserved = joinRoom(manager, 3, roomId, "C");
-    REQUIRE(whileReserved.size() == 1);
-    CHECK(reasonOf(whileReserved[0]) == "room is full");
+    CHECK(typeOf(whileReserved[0]) == "spectating");
+    CHECK(reasonOf(manager.handleMessage(3, playText())[0]) == "room is full");
 
     manager.sweepExpiredSeats(disconnectTime + kSeatHoldDuration);
-    std::vector<Outgoing> afterExpiry = joinRoom(manager, 3, roomId, "C");
+    std::vector<Outgoing> afterExpiry = manager.handleMessage(3, playText());
     REQUIRE(afterExpiry.size() == 3);
     CHECK(typeOf(afterExpiry[0]) == "joined");
 }
@@ -309,4 +318,159 @@ TEST_CASE("a connection cannot log in twice and a disconnect clears the login") 
     CHECK(manager.isLoggedIn(1));
     manager.handleDisconnect(1);
     CHECK_FALSE(manager.isLoggedIn(1));
+}
+TEST_CASE("a guest can watch a room without logging in") {
+    RoomManager manager;
+    std::string roomId = roomIdFrom(createRoom(manager, 1, "Dana"));
+
+    std::vector<Outgoing> outgoing = manager.handleMessage(2, watchRoomText(roomId));
+    REQUIRE(outgoing.size() == 3);
+    CHECK(outgoing[0].target == 2);
+    CHECK(typeOf(outgoing[0]) == "spectating");
+    CHECK(json::parse(outgoing[0].text)["roomId"] == roomId);
+
+    CHECK(reasonOf(manager.handleMessage(3, watchRoomText("nosuchroom"))[0]) == "room not found");
+    CHECK(reasonOf(manager.handleMessage(2, playText())[0]) == "log in first");
+}
+
+TEST_CASE("a spectator receives every move but cannot move") {
+    RoomManager manager;
+    std::string roomId = roomIdFrom(createRoom(manager, 1, "Dana"));
+    joinRoom(manager, 2, roomId, "Ron");
+    manager.handleMessage(3, watchRoomText(roomId));
+
+    std::vector<Outgoing> moved = manager.handleMessage(1, moveText(0));
+    REQUIRE(moved.size() == 3);
+    CHECK(moved[2].target == 3);
+
+    std::vector<Outgoing> spectatorMove = manager.handleMessage(3, moveText(4));
+    REQUIRE(spectatorMove.size() == 1);
+    CHECK(reasonOf(spectatorMove[0]) == "spectators cannot move");
+}
+
+TEST_CASE("a room accepts at most ten spectators") {
+    RoomManager manager;
+    std::string roomId = roomIdFrom(createRoom(manager, 1, "Dana"));
+    for (std::size_t index = 0; index < kMaxSpectators; ++index) {
+        manager.handleMessage(static_cast<ConnectionId>(100 + index), watchRoomText(roomId));
+    }
+
+    std::vector<Outgoing> outgoing = manager.handleMessage(200, watchRoomText(roomId));
+    REQUIRE(outgoing.size() == 1);
+    CHECK(reasonOf(outgoing[0]) == "too many spectators");
+}
+
+TEST_CASE("a spectator leaving updates the spectator count") {
+    RoomManager manager;
+    std::string roomId = roomIdFrom(createRoom(manager, 1, "Dana"));
+    manager.handleMessage(2, watchRoomText(roomId));
+
+    std::vector<Outgoing> outgoing = manager.handleDisconnect(2);
+    REQUIRE(outgoing.size() == 1);
+    CHECK(outgoing[0].target == 1);
+    CHECK(json::parse(outgoing[0].text)["spectatorCount"] == 0);
+}
+
+TEST_CASE("the first spectator to press play takes the free seat") {
+    RoomManager manager;
+    std::string roomId = roomIdFrom(createRoom(manager, 1, "Dana"));
+    joinRoom(manager, 2, roomId, "Ron");
+    joinRoom(manager, 3, roomId, "Avi");
+    joinRoom(manager, 4, roomId, "Noa");
+    const TimePoint disconnectTime = Clock::now();
+    manager.handleDisconnect(2, disconnectTime);
+    manager.sweepExpiredSeats(disconnectTime + kSeatHoldDuration);
+
+    std::vector<Outgoing> first = manager.handleMessage(4, playText());
+    REQUIRE(first.size() == 4);
+    CHECK(first[0].target == 4);
+    CHECK(typeOf(first[0]) == "joined");
+    CHECK(json::parse(first[1].text)["playerNames"][1] == "Noa");
+
+    std::vector<Outgoing> second = manager.handleMessage(3, playText());
+    REQUIRE(second.size() == 1);
+    CHECK(reasonOf(second[0]) == "room is full");
+}
+
+TEST_CASE("a guest who logs in while watching takes a free seat") {
+    RoomManager manager;
+    std::string roomId = roomIdFrom(createRoom(manager, 1, "Dana"));
+    manager.handleMessage(2, watchRoomText(roomId));
+
+    manager.logIn(2, "Ron");
+    std::vector<Outgoing> outgoing = manager.resumeSeat(2);
+    REQUIRE(outgoing.size() == 3);
+    CHECK(typeOf(outgoing[0]) == "joined");
+    CHECK(json::parse(outgoing[1].text)["spectatorCount"] == 0);
+    CHECK(manager.handleMessage(1, moveText(0)).size() == 2);
+}
+
+TEST_CASE("a guest who logs in while watching a full room keeps watching") {
+    RoomManager manager;
+    std::string roomId = roomIdFrom(createRoom(manager, 1, "Dana"));
+    joinRoom(manager, 2, roomId, "Ron");
+    manager.handleMessage(3, watchRoomText(roomId));
+
+    manager.logIn(3, "Avi");
+    CHECK(manager.resumeSeat(3).empty());
+    CHECK(reasonOf(manager.handleMessage(3, moveText(0))[0]) == "spectators cannot move");
+}
+
+TEST_CASE("a spectator who logs in returns to a seat in another room") {
+    RoomManager manager;
+    createRoom(manager, 1, "Dana");
+    std::string otherRoomId = roomIdFrom(createRoom(manager, 2, "Ron"));
+    manager.handleDisconnect(1);
+    manager.handleMessage(3, watchRoomText(otherRoomId));
+
+    manager.logIn(3, "Dana");
+    std::vector<Outgoing> outgoing = manager.resumeSeat(3);
+    REQUIRE(outgoing.size() == 3);
+    CHECK(outgoing[0].target == 2);
+    CHECK(json::parse(outgoing[0].text)["spectatorCount"] == 0);
+    CHECK(outgoing[1].target == 3);
+    CHECK(typeOf(outgoing[1]) == "joined");
+}
+
+TEST_CASE("a player cannot press play in the room where they already have a seat") {
+    RoomManager manager;
+    std::string roomId = roomIdFrom(createRoom(manager, 1, "Dana"));
+    manager.logIn(5, "Dana");
+    manager.handleMessage(5, watchRoomText(roomId));
+
+    std::vector<Outgoing> outgoing = manager.handleMessage(5, playText());
+    REQUIRE(outgoing.size() == 1);
+    CHECK(reasonOf(outgoing[0]) == "already playing in this room");
+}
+
+TEST_CASE("a spectating tab can still take over its own seat") {
+    RoomManager manager;
+    std::string roomId = roomIdFrom(createRoom(manager, 1, "Dana"));
+    manager.logIn(5, "Dana");
+    manager.handleMessage(5, watchRoomText(roomId));
+
+    std::vector<Outgoing> moved = manager.handleMessage(5, takeOverText());
+    REQUIRE(moved.size() == 4);
+    CHECK(moved[1].target == 1);
+    CHECK(typeOf(moved[1]) == "moved_elsewhere");
+    CHECK(typeOf(moved[2]) == "joined");
+    CHECK(json::parse(moved[3].text)["spectatorCount"] == 0);
+}
+
+TEST_CASE("spectators are told the room closed when both seats expire") {
+    RoomManager manager;
+    std::string roomId = roomIdFrom(createRoom(manager, 1, "Dana"));
+    joinRoom(manager, 2, roomId, "Ron");
+    manager.handleMessage(3, watchRoomText(roomId));
+    const TimePoint disconnectTime = Clock::now();
+    manager.handleDisconnect(1, disconnectTime);
+    manager.handleDisconnect(2, disconnectTime);
+
+    std::vector<Outgoing> outgoing = manager.sweepExpiredSeats(disconnectTime + kSeatHoldDuration);
+    REQUIRE(outgoing.size() == 2);
+    CHECK(typeOf(outgoing[0]) == "state");
+    CHECK(outgoing[1].target == 3);
+    CHECK(typeOf(outgoing[1]) == "room_closed");
+    CHECK(manager.handleDisconnect(3).empty());
+    CHECK(reasonOf(manager.handleMessage(3, watchRoomText(roomId))[0]) == "room not found");
 }

@@ -92,3 +92,26 @@ TEST_CASE("logged_in message carries the username and the session token") {
     CHECK(parsed["username"] == "Dana");
     CHECK(parsed["sessionToken"] == "abc");
 }
+TEST_CASE("watch_room needs a room id and play needs nothing") {
+    auto watch = parseClientMessage(R"({"type":"watch_room","roomId":"abc"})");
+    REQUIRE(watch.has_value());
+    REQUIRE(watch->watchRoom.has_value());
+    CHECK(watch->watchRoom->roomId == "abc");
+    CHECK_FALSE(parseClientMessage(R"({"type":"watch_room"})").has_value());
+
+    auto play = parseClientMessage(R"({"type":"play"})");
+    REQUIRE(play.has_value());
+    CHECK(play->play.has_value());
+}
+
+TEST_CASE("spectating, room_closed and the spectator count in the state") {
+    auto spectating = nlohmann::json::parse(makeSpectatingMessage("abc"));
+    CHECK(spectating["type"] == "spectating");
+    CHECK(spectating["roomId"] == "abc");
+    CHECK(nlohmann::json::parse(makeRoomClosedMessage())["type"] == "room_closed");
+
+    std::array<int, 9> board;
+    board.fill(-1);
+    auto state = nlohmann::json::parse(makeStateMessage(board, 0, Result{}, {}, {true, true}, 3));
+    CHECK(state["spectatorCount"] == 3);
+}

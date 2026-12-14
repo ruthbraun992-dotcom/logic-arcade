@@ -54,6 +54,18 @@ std::optional<ClientMessage> parseClientMessage(const std::string& text) {
         message.takeOverSeat = TakeOverSeatRequest{};
         return message;
     }
+
+    if (type == "watch_room") {
+        std::optional<std::string> roomId = readString(parsed, "roomId");
+        if (!roomId) return std::nullopt;
+        message.watchRoom = WatchRoomRequest{*roomId};
+        return message;
+    }
+
+    if (type == "play") {
+        message.play = PlayRequest{};
+        return message;
+    }
         if (type == "register") {
         std::optional<std::string> username = readString(parsed, "username");
         std::optional<std::string> password = readString(parsed, "password");
@@ -108,6 +120,14 @@ std::string makeMovedElsewhereMessage() {
     return json{{"type", "moved_elsewhere"}}.dump();
 }
 
+std::string makeSpectatingMessage(const std::string& roomId) {
+    return json{{"type", "spectating"}, {"roomId", roomId}}.dump();
+}
+
+std::string makeRoomClosedMessage() {
+    return json{{"type", "room_closed"}}.dump();
+}
+
 std::string makeRoomCreatedMessage(const std::string& roomId) {
     return json{{"type", "room_created"}, {"roomId", roomId}}.dump();
 }
@@ -118,7 +138,8 @@ std::string makeErrorMessage(const std::string& reason) {
 
 std::string makeStateMessage(const std::array<int, 9>& board, int playerToMove, const Result& result,
                              const std::array<std::string, 2>& playerNames,
-                             const std::array<bool, 2>& playersConnected) {
+                             const std::array<bool, 2>& playersConnected,
+                             int spectatorCount) {
     std::string status = "inProgress";
     if (result.status == Status::Won) status = "won";
     if (result.status == Status::Draw) status = "draw";
@@ -129,7 +150,8 @@ std::string makeStateMessage(const std::array<int, 9>& board, int playerToMove, 
         {"status", status},
         {"winner", result.winner},
         {"playerNames", playerNames},
-        {"playersConnected", playersConnected}
+        {"playersConnected", playersConnected},
+        {"spectatorCount", spectatorCount}
       }.dump();
 }
 
