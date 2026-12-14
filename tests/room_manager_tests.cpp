@@ -28,8 +28,8 @@ std::string moveText(int cell) {
     return json{{"type", "move"}, {"cell", cell}}.dump();
 }
 
-std::string rejoinRoomText(const std::string& roomId, const std::string& token) {
-    return json{{"type", "rejoin_room"}, {"roomId", roomId}, {"token", token}}.dump();
+std::string takeOverText() {
+    return json{{"type", "take_over_seat"}}.dump();
 }
 
 std::string typeOf(const Outgoing& message) {
@@ -49,13 +49,7 @@ std::string roomIdFrom(const std::vector<Outgoing>& outgoing) {
     }
     return "";
 }
-std::string tokenFrom(const std::vector<Outgoing>& outgoing) {
-    for (const Outgoing& message : outgoing) {
-        json parsed = json::parse(message.text);
-        if (parsed["type"] == "joined") return parsed["token"].get<std::string>();
-    }
-    return "";
-}
+
 }
 
 TEST_CASE("creating a room returns its id, the seat and the state") {
@@ -163,7 +157,7 @@ TEST_CASE("disconnecting an unknown connection does nothing") {
 TEST_CASE("creating a room above the limit is rejected") {
     RoomManager manager;
     for (std::size_t index = 0; index < kMaxRooms; ++index) {
-        createRoom(manager, static_cast<ConnectionId>(index + 1), "Player");
+        createRoom(manager, static_cast<ConnectionId>(index + 1), "Player" + std::to_string(index));
     }
     ConnectionId extraConnection = static_cast<ConnectionId>(kMaxRooms + 1);
 
@@ -190,25 +184,79 @@ TEST_CASE("a disconnected seat stays reserved until the hold duration passes") {
     CHECK(typeOf(afterExpiry[0]) == "joined");
 }
 
-TEST_CASE("rejoining with the token returns the player to the same seat") {
+TEST_CASE("a returning account gets its disconnected seat back after login") {
     RoomManager manager;
-    std::vector<Outgoing> created = createRoom(manager, 1, "A");
-    std::string roomId = roomIdFrom(created);
-    std::string token = tokenFrom(created);
-    joinRoom(manager, 2, roomId, "B");
+    std::string roomId = roomIdFrom(createRoom(manager, 1, "Dana"));
+    joinRoom(manager, 2, roomId, "Ron");
+    manager.handleMessage(1, moveText(0));
     manager.handleDisconnect(1);
 
-    std::vector<Outgoing> outgoing = manager.handleMessage(5, rejoinRoomText(roomId, token));
+    manager.logIn(5, "Dana");
+    std::vector<Outgoing> outgoing = manager.resumeSeat(5);
     REQUIRE(outgoing.size() == 3);
     CHECK(outgoing[0].target == 5);
     CHECK(typeOf(outgoing[0]) == "joined");
-    CHECK(manager.handleMessage(5, moveText(0)).size() == 2);
+    CHECK(json::parse(outgoing[0].text)["roomId"] == roomId);
+    CHECK(manager.handleMessage(2, moveText(4)).size() == 2);
 }
 
+TEST_CASE("resuming without a seat sends nothing") {
+    RoomManager manager;
+    manager.logIn(1, "Dana");
+    CHECK(manager.resumeSeat(1).empty());
+}
+
+TEST_CASE("a seat connected in another tab is moved only after asking") {
+    RoomManager manager;
+    std::string roomId = roomIdFrom(createRoom(manager, 1, "Dana"));
+    joinRoom(manager, 2, roomId, "Ron");
+
+    manager.logIn(5, "Dana");
+    std::vector<Outgoing> asked = manager.resumeSeat(5);
+    REQUIRE(asked.size() == 1);
+    CHECK(typeOf(asked[0]) == "seat_elsewhere");
+
+    std::vector<Outgoing> moved = manager.handleMessage(5, takeOverText());
+    REQUIRE(moved.size() == 4);
+    CHECK(moved[0].target == 1);
+    CHECK(typeOf(moved[0]) == "moved_elsewhere");
+    CHECK(moved[1].target == 5);
+    CHECK(typeOf(moved[1]) == "joined");
+
+    CHECK(reasonOf(manager.handleMessage(1, moveText(0))[0]) == "join a room before moving");
+    CHECK(manager.handleMessage(5, moveText(0)).size() == 2);
+    CHECK(manager.handleDisconnect(1).empty());
+}
+
+TEST_CASE("an account with a seat cannot create or join another room") {
+    RoomManager manager;
+    createRoom(manager, 1, "Dana");
+    std::string otherRoomId = roomIdFrom(createRoom(manager, 2, "Ron"));
+    manager.handleDisconnect(1);
+
+    std::vector<Outgoing> create = createRoom(manager, 3, "Dana");
+    REQUIRE(create.size() == 1);
+    CHECK(reasonOf(create[0]) == "already playing in another room");
+
+    std::vector<Outgoing> join = manager.handleMessage(3, joinRoomText(otherRoomId));
+    REQUIRE(join.size() == 1);
+    CHECK(reasonOf(join[0]) == "already playing in another room");
+}
+
+TEST_CASE("opening your own room link returns you to your seat even when the room is full") {
+    RoomManager manager;
+    std::string roomId = roomIdFrom(createRoom(manager, 1, "Dana"));
+    joinRoom(manager, 2, roomId, "Ron");
+    manager.handleDisconnect(1);
+
+    std::vector<Outgoing> outgoing = joinRoom(manager, 3, roomId, "Dana");
+    REQUIRE(outgoing.size() == 3);
+    CHECK(typeOf(outgoing[0]) == "joined");
+}
 TEST_CASE("a room slot is freed when its last seat expires") {
     RoomManager manager;
     for (std::size_t index = 0; index < kMaxRooms; ++index) {
-        createRoom(manager, static_cast<ConnectionId>(index + 1), "Player");
+                createRoom(manager, static_cast<ConnectionId>(index + 1), "Player" + std::to_string(index));
     }
     const TimePoint disconnectTime = Clock::now();
     manager.handleDisconnect(1, disconnectTime);

@@ -12,6 +12,7 @@ using ConnectionId = int;
 using Clock = std::chrono::steady_clock;
 using TimePoint = Clock::time_point;
 inline constexpr std::chrono::minutes kSeatHoldDuration{10};
+
 struct Outgoing {
     ConnectionId target;
     std::string text;
@@ -19,29 +20,34 @@ struct Outgoing {
 
 class Room {
 public:
+    explicit Room(std::string roomId = "");
+
     std::vector<Outgoing> handleMessage(ConnectionId sender, const std::string& text);
     std::vector<Outgoing> handleDisconnect(ConnectionId connection, TimePoint now = Clock::now());
-    std::vector<Outgoing> handleRejoin(ConnectionId sender, const std::string& token);
     std::vector<Outgoing> releaseExpiredSeats(TimePoint now);
-    bool isSeated(ConnectionId connection) const;
     std::vector<Outgoing> handleJoin(ConnectionId sender, const JoinRequest& request);
     std::vector<Outgoing> handleMove(ConnectionId sender, const MoveRequest& request);
+    std::vector<Outgoing> reconnectAccount(ConnectionId sender, const std::string& accountName);
+    bool hasSeatFor(const std::string& accountName) const;
+    std::optional<ConnectionId> connectionOfAccount(const std::string& accountName) const;
     bool bothSeatsTaken() const;
     bool isEmpty() const;
-    
+
 private:
     struct Seat {
         ConnectionId connection;
-        std::string displayName;
-        std::string token;
+        std::string accountName;
         bool connected = true;
         TimePoint disconnectedAt;
     };
 
-        std::optional<int> seatOf(ConnectionId connection) const;
-    bool bothPlayersConnected() const; 
+    std::optional<int> seatOf(ConnectionId connection) const;
+    std::optional<int> seatOfAccount(const std::string& accountName) const;
+    bool bothPlayersConnected() const;
     std::vector<Outgoing> stateForAllPlayers() const;
-    
+    std::vector<Outgoing> joinedAndState(ConnectionId sender, int seatNumber) const;
+
+    std::string roomId_;
     std::array<std::optional<Seat>, 2> seats_;
     TicTacToe game_;
 };

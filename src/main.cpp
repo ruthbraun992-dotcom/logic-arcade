@@ -62,7 +62,8 @@ int main() {
             return;
         }
         deliver({Outgoing{id, makeLoggedInMessage(*result.username, result.sessionToken)}});
-        };
+        deliver(roomManager.resumeSeat(id));
+    };
     CROW_ROUTE(app, "/")([] {
         crow::response res;
         res.set_static_file_info("static/index.html");

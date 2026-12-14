@@ -120,31 +120,32 @@ TEST_CASE("disconnect keeps the seat and the game and notifies the opponent") {
     REQUIRE(messagesTo(guestJoin, kThirdVisitor)[0]["reason"] == "room is full");
 }
 
-TEST_CASE("rejoining with the right token restores the seat and the game") {
+TEST_CASE("reconnecting by account restores the seat and the game") {
     Room room;
-    std::string dadToken = messagesTo(room.handleMessage(kDad, joinText("Dad")), kDad)[0]["token"];
+    room.handleMessage(kDad, joinText("Dad"));
     room.handleMessage(kMom, joinText("Mom"));
     room.handleMessage(kDad, moveText(4));
     room.handleDisconnect(kDad);
+    CHECK(room.hasSeatFor("Dad"));
+    CHECK_FALSE(room.connectionOfAccount("Dad").has_value());
 
-    auto outgoing = room.handleRejoin(kNewDadConnection, dadToken);
+    auto outgoing = room.reconnectAccount(kNewDadConnection, "Dad");
     auto toDad = messagesTo(outgoing, kNewDadConnection);
     REQUIRE(toDad.size() == 2);
     REQUIRE(toDad[0]["type"] == "joined");
     REQUIRE(toDad[0]["playerNumber"] == 0);
     REQUIRE(toDad[1]["board"][4] == 0);
     REQUIRE(messagesTo(outgoing, kMom)[0]["playersConnected"][0] == true);
+    CHECK(room.connectionOfAccount("Dad") == kNewDadConnection);
 }
 
-TEST_CASE("rejoin is rejected for a wrong token or a still connected seat") {
+TEST_CASE("an account without a seat cannot reconnect") {
     Room room;
-    std::string dadToken = messagesTo(room.handleMessage(kDad, joinText("Dad")), kDad)[0]["token"];
+    room.handleMessage(kDad, joinText("Dad"));
+    CHECK_FALSE(room.hasSeatFor("Guest"));
 
-    auto wrongToken = room.handleRejoin(kNewDadConnection, "wrongtoken");
-    REQUIRE(messagesTo(wrongToken, kNewDadConnection)[0]["reason"] == "seat not found");
-
-    auto stillConnected = room.handleRejoin(kNewDadConnection, dadToken);
-    REQUIRE(messagesTo(stillConnected, kNewDadConnection)[0]["reason"] == "seat is still connected");
+    auto outgoing = room.reconnectAccount(kThirdVisitor, "Guest");
+    REQUIRE(messagesTo(outgoing, kThirdVisitor)[0]["reason"] == "seat not found");
 }
 
 TEST_CASE("a seat is released only after the hold duration and the game is reset") {

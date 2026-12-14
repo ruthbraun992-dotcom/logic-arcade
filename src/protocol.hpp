@@ -14,10 +14,7 @@ struct JoinRoomRequest {
     std::string roomId;
 };
 
-struct RejoinRoomRequest {
-    std::string roomId;
-    std::string token;
-};
+struct TakeOverSeatRequest {};
 
 struct RegisterRequest {
     std::string username;
@@ -46,7 +43,7 @@ struct ClientMessage {
     std::optional<MoveRequest> move;
     std::optional<CreateRoomRequest> createRoom;
     std::optional<JoinRoomRequest> joinRoom;
-    std::optional<RejoinRoomRequest> rejoinRoom;
+    std::optional<TakeOverSeatRequest> takeOverSeat;
     std::optional<RegisterRequest> registerAccount;
     std::optional<LoginRequest> login;
     std::optional<ResumeSessionRequest> resumeSession;
@@ -55,7 +52,9 @@ struct ClientMessage {
 
 std::optional<ClientMessage> parseClientMessage(const std::string& text);
 
-std::string makeJoinedMessage(int playerNumber, const std::string& token = "");
+std::string makeJoinedMessage(int playerNumber, const std::string& roomId = "");
+std::string makeSeatElsewhereMessage(const std::string& roomId);
+std::string makeMovedElsewhereMessage();
 std::string makeRoomCreatedMessage(const std::string& roomId);
 std::string makeLoggedInMessage(const std::string& username, const std::string& sessionToken);
 std::string makeLoggedOutMessage();

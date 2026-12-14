@@ -50,14 +50,10 @@ std::optional<ClientMessage> parseClientMessage(const std::string& text) {
         return message;
     }
 
-    if (type == "rejoin_room") {
-        if (!parsed.contains("roomId") || !parsed["roomId"].is_string()) return std::nullopt;
-        if (!parsed.contains("token") || !parsed["token"].is_string()) return std::nullopt;
-        message.rejoinRoom = RejoinRoomRequest{parsed["roomId"].get<std::string>(),
-                                               parsed["token"].get<std::string>()};
+    if (type == "take_over_seat") {
+        message.takeOverSeat = TakeOverSeatRequest{};
         return message;
     }
-
         if (type == "register") {
         std::optional<std::string> username = readString(parsed, "username");
         std::optional<std::string> password = readString(parsed, "password");
@@ -100,8 +96,16 @@ std::optional<ClientMessage> parseClientMessage(const std::string& text) {
     return std::nullopt;
 }
 
-std::string makeJoinedMessage(int playerNumber, const std::string& token) {
-    return json{{"type", "joined"}, {"playerNumber", playerNumber}, {"token", token}}.dump();
+std::string makeJoinedMessage(int playerNumber, const std::string& roomId) {
+    return json{{"type", "joined"}, {"playerNumber", playerNumber}, {"roomId", roomId}}.dump();
+}
+
+std::string makeSeatElsewhereMessage(const std::string& roomId) {
+    return json{{"type", "seat_elsewhere"}, {"roomId", roomId}}.dump();
+}
+
+std::string makeMovedElsewhereMessage() {
+    return json{{"type", "moved_elsewhere"}}.dump();
 }
 
 std::string makeRoomCreatedMessage(const std::string& roomId) {
