@@ -1,12 +1,16 @@
 cmake_minimum_required(VERSION 3.20)
-project(games_site CXX)
+project(games_site C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 add_executable(server src/main.cpp)
 
-add_library(games_core STATIC src/tictactoe.cpp src/protocol.cpp src/room.cpp src/room_manager.cpp)
+add_library(sqlite3_lib STATIC third_party/sqlite/sqlite3.c)
+target_include_directories(sqlite3_lib PUBLIC third_party/sqlite)
+
+add_library(games_core STATIC src/tictactoe.cpp src/protocol.cpp src/room.cpp src/room_manager.cpp src/user_store.cpp)
 target_include_directories(games_core PUBLIC src)
+target_link_libraries(games_core PUBLIC sqlite3_lib)
 target_link_libraries(server PRIVATE games_core)
 
 target_include_directories(games_core PUBLIC third_party/json/include)
@@ -31,6 +35,6 @@ endif()
 add_subdirectory(third_party/Catch2)
 
 add_executable(tests tests/tictactoe_tests.cpp 
-        tests/protocol_tests.cpp tests/room_tests.cpp tests/room_manager_tests.cpp)
-
+        tests/protocol_tests.cpp tests/room_tests.cpp tests/room_manager_tests.cpp tests/user_store_tests.cpp)
+        
 target_link_libraries(tests PRIVATE games_core Catch2::Catch2WithMain)
