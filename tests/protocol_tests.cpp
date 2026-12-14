@@ -149,3 +149,27 @@ TEST_CASE("joined and spectating carry the game name") {
     CHECK(joined["game"] == "tictactoe");
     CHECK(nlohmann::json::parse(makeSpectatingMessage("abc", "tictactoe"))["game"] == "tictactoe");
 }
+
+TEST_CASE("create_room may ask for a friend or a computer with a level") {
+    auto friendRoom = parseClientMessage(R"({"type":"create_room","game":"tictactoe","opponent":"friend"})");
+    REQUIRE(friendRoom.has_value());
+    CHECK_FALSE(friendRoom->createRoom->computerLevel.has_value());
+
+    auto computerRoom =
+        parseClientMessage(R"({"type":"create_room","game":"tictactoe","opponent":"computer","level":"hard"})");
+    REQUIRE(computerRoom.has_value());
+    REQUIRE(computerRoom->createRoom->computerLevel.has_value());
+    CHECK(*computerRoom->createRoom->computerLevel == ComputerLevel::Hard);
+
+    CHECK_FALSE(parseClientMessage(R"({"type":"create_room","game":"tictactoe","opponent":"computer"})"));
+    CHECK_FALSE(parseClientMessage(
+        R"({"type":"create_room","game":"tictactoe","opponent":"computer","level":"genius"})"));
+    CHECK_FALSE(parseClientMessage(R"({"type":"create_room","game":"tictactoe","opponent":"cat"})"));
+}
+
+TEST_CASE("the state says which players are computers") {
+    RoomStateView view;
+    view.playersAreComputer = {false, true};
+    auto state = nlohmann::json::parse(makeStateMessage(view));
+    CHECK(state["playersAreComputer"][1] == true);
+}

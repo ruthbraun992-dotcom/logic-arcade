@@ -35,6 +35,30 @@ std::optional<Move> readMove(const json& parsed) {
     return move;
 }
 
+std::optional<ComputerLevel> readComputerLevel(const std::string& levelText) {
+    if (levelText == "easy") return ComputerLevel::Easy;
+    if (levelText == "medium") return ComputerLevel::Medium;
+    if (levelText == "hard") return ComputerLevel::Hard;
+    return std::nullopt;
+}
+
+std::optional<CreateRoomRequest> readCreateRoom(const json& parsed) {
+    std::optional<std::string> gameName = readString(parsed, "game");
+    if (!gameName) return std::nullopt;
+    CreateRoomRequest request{*gameName, std::nullopt};
+    if (!parsed.contains("opponent")) return request;
+
+    std::optional<std::string> opponent = readString(parsed, "opponent");
+    if (opponent == std::optional<std::string>("friend")) return request;
+    if (opponent != std::optional<std::string>("computer")) return std::nullopt;
+
+    std::optional<std::string> levelText = readString(parsed, "level");
+    if (!levelText) return std::nullopt;
+    request.computerLevel = readComputerLevel(*levelText);
+    if (!request.computerLevel) return std::nullopt;
+    return request;
+}
+
 std::string statusText(Status status) {
     if (status == Status::Won) return "won";
     if (status == Status::Draw) return "draw";
@@ -59,9 +83,8 @@ std::optional<ClientMessage> parseClientMessage(const std::string& text) {
     }
 
     if (type == "create_room") {
-        std::optional<std::string> gameName = readString(parsed, "game");
-        if (!gameName) return std::nullopt;
-        message.createRoom = CreateRoomRequest{*gameName};
+        message.createRoom = readCreateRoom(parsed);
+        if (!message.createRoom) return std::nullopt;
         return message;
     }
     if (type == "join_room") {
@@ -194,6 +217,7 @@ std::string makeStateMessage(const RoomStateView& view) {
         {"winner", view.result.winner},
         {"playerNames", view.playerNames},
         {"playersConnected", view.playersConnected},
+        {"playersAreComputer", view.playersAreComputer},
         {"spectatorCount", view.spectatorCount},
         {"rematchRequested", view.rematchRequested},
         {"swapRequested", view.swapRequested},

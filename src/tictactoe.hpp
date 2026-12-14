@@ -14,6 +14,8 @@ public:
     bool apply(int player, const Move& move) override;
     Result result() const override;
     nlohmann::json viewFor(int viewer) const override;
+    bool supportsComputer() const override { return true; }
+    std::optional<Move> computerMove(ComputerLevel level, std::mt19937& randomEngine) const override;
 
     int cellOwner(int cellIndex) const { return board_[cellIndex]; }
 

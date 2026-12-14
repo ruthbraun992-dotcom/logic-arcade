@@ -6,6 +6,13 @@
 
 namespace {
 const int kSpectatorViewer = -1;
+const ConnectionId kNoConnection = -1;
+
+std::string computerName(ComputerLevel level) {
+    if (level == ComputerLevel::Easy) return "Computer (Easy)";
+    if (level == ComputerLevel::Medium) return "Computer (Medium)";
+    return "Computer (Hard)";
+}
 
 Outgoing errorTo(ConnectionId target, const std::string& reason) {
     return {target, makeErrorMessage(reason)};
@@ -20,26 +27,38 @@ bool any(const std::vector<bool>& flags) {
 }
 }
 
-Room::Room(std::string roomId, std::string gameName)
-    : roomId_(std::move(roomId)), gameName_(std::move(gameName)), game_(createGame(gameName_)) {
+Room::Room(std::string roomId, std::string gameName, std::optional<ComputerLevel> computerLevel)
+    : roomId_(std::move(roomId)),
+      gameName_(std::move(gameName)),
+      game_(createGame(gameName_)),
+      computerLevel_(computerLevel) {
     if (!game_) throw std::invalid_argument("unknown game: " + gameName_);
     const std::size_t seatCount = static_cast<std::size_t>(game_->playerCount());
     seats_.resize(seatCount);
     rematchRequested_.assign(seatCount, false);
     swapRequested_.assign(seatCount, false);
+    if (computerLevel_) {
+        if (!game_->supportsComputer() || seatCount < 2) {
+            throw std::invalid_argument("no computer opponent for: " + gameName_);
+        }
+        seats_.back() = Seat{kNoConnection, computerName(*computerLevel_), true, TimePoint{}, true};
+    }
 }
 
 std::optional<int> Room::seatOf(ConnectionId connection) const {
     for (std::size_t seatNumber = 0; seatNumber < seats_.size(); ++seatNumber) {
         const auto& seat = seats_[seatNumber];
-        if (seat && seat->connected && seat->connection == connection) return static_cast<int>(seatNumber);
+        if (seat && !seat->isComputer && seat->connected && seat->connection == connection) {
+            return static_cast<int>(seatNumber);
+        }
     }
     return std::nullopt;
 }
 
 std::optional<int> Room::seatOfAccount(const std::string& accountName) const {
     for (std::size_t seatNumber = 0; seatNumber < seats_.size(); ++seatNumber) {
-        if (seats_[seatNumber] && seats_[seatNumber]->accountName == accountName) {
+        const auto& seat = seats_[seatNumber];
+        if (seat && !seat->isComputer && seat->accountName == accountName) {
             return static_cast<int>(seatNumber);
         }
     }
@@ -73,7 +92,8 @@ bool Room::allSeatsTaken() const {
 }
 
 bool Room::isEmpty() const {
-    return std::none_of(seats_.begin(), seats_.end(), [](const auto& seat) { return seat.has_value(); });
+    return std::none_of(seats_.begin(), seats_.end(),
+                        [](const auto& seat) { return seat.has_value() && !seat->isComputer; });
 }
 
 bool Room::allPlayersConnected() const {
@@ -88,10 +108,12 @@ RoomStateView Room::stateView() const {
     view.result = game_->result();
     view.playerNames.assign(seats_.size(), "");
     view.playersConnected.assign(seats_.size(), false);
+    view.playersAreComputer.assign(seats_.size(), false);
     for (std::size_t seatNumber = 0; seatNumber < seats_.size(); ++seatNumber) {
         if (seats_[seatNumber]) {
             view.playerNames[seatNumber] = seats_[seatNumber]->accountName;
             view.playersConnected[seatNumber] = seats_[seatNumber]->connected;
+            view.playersAreComputer[seatNumber] = seats_[seatNumber]->isComputer;
         }
     }
     view.spectatorCount = static_cast<int>(spectators_.size());
@@ -105,7 +127,7 @@ std::vector<Outgoing> Room::stateForEveryone() const {
     std::vector<Outgoing> outgoing;
     for (std::size_t seatNumber = 0; seatNumber < seats_.size(); ++seatNumber) {
         const auto& seat = seats_[seatNumber];
-        if (!seat || !seat->connected) continue;
+        if (!seat || seat->isComputer || !seat->connected) continue;
         view.gameView = game_->viewFor(static_cast<int>(seatNumber));
         outgoing.push_back({seat->connection, makeStateMessage(view)});
     }
@@ -182,6 +204,7 @@ std::vector<Outgoing> Room::handleMove(ConnectionId sender, const MoveRequest& r
     }
     if (!allPlayersConnected()) return {errorTo(sender, "waiting for an opponent")};
     if (!game_->apply(*seatNumber, request.move)) return {errorTo(sender, "illegal move")};
+    playComputerTurns();
     return stateForEveryone();
 }
 
@@ -235,10 +258,11 @@ std::optional<Outgoing> Room::rejectRequest(ConnectionId sender) const {
 std::vector<Outgoing> Room::startNewGame(bool swapSeats) {
     if (swapSeats) std::swap(seats_[0], seats_[1]);
     resetGame();
+    playComputerTurns();
     std::vector<Outgoing> outgoing;
     for (std::size_t seatNumber = 0; seatNumber < seats_.size(); ++seatNumber) {
         const auto& seat = seats_[seatNumber];
-        if (seat && seat->connected) {
+        if (seat && !seat->isComputer && seat->connected) {
             outgoing.push_back(
                 {seat->connection, makeJoinedMessage(static_cast<int>(seatNumber), roomId_, gameName_)});
         }
@@ -252,6 +276,7 @@ std::vector<Outgoing> Room::requestRematch(ConnectionId sender) {
     if (std::optional<Outgoing> rejection = rejectRequest(sender)) return {*rejection};
     if (!isGameOver()) return {errorTo(sender, "game is not over")};
     rematchRequested_[*seatOf(sender)] = true;
+    markComputerRequests(rematchRequested_);
     if (all(rematchRequested_)) return startNewGame(true);
     return stateForEveryone();
 }
@@ -259,6 +284,7 @@ std::vector<Outgoing> Room::requestRematch(ConnectionId sender) {
 std::vector<Outgoing> Room::requestSwap(ConnectionId sender) {
     if (std::optional<Outgoing> rejection = rejectRequest(sender)) return {*rejection};
     swapRequested_[*seatOf(sender)] = true;
+    markComputerRequests(swapRequested_);
     if (all(swapRequested_)) return startNewGame(!isGameOver());
     return stateForEveryone();
 }
@@ -284,4 +310,21 @@ std::vector<Outgoing> Room::leaveSeat(ConnectionId connection) {
     seats_[*seatNumber].reset();
     resetGame();
     return stateForEveryone();
+}
+
+void Room::playComputerTurns() {
+    if (!computerLevel_) return;
+    while (!isGameOver()) {
+        const int playerToMove = game_->currentPlayer();
+        const auto& seat = seats_[static_cast<std::size_t>(playerToMove)];
+        if (!seat || !seat->isComputer) return;
+        std::optional<Move> move = game_->computerMove(*computerLevel_, randomEngine_);
+        if (!move || !game_->apply(playerToMove, *move)) return;
+    }
+}
+
+void Room::markComputerRequests(std::vector<bool>& requested) const {
+    for (std::size_t seatNumber = 0; seatNumber < seats_.size(); ++seatNumber) {
+        if (seats_[seatNumber] && seats_[seatNumber]->isComputer) requested[seatNumber] = true;
+    }
 }

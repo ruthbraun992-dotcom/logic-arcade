@@ -1,4 +1,6 @@
 #include "tictactoe.hpp"
+#include <algorithm>
+#include <climits>
 
 namespace {
 // שמונה השורות המנצחות: 3 שורות, 3 עמודות, 2 אלכסונים (אינדקסי תאים).
@@ -39,4 +41,62 @@ bool TicTacToe::apply(int player, const Move& move) {
 }
 nlohmann::json TicTacToe::viewFor(int) const {
     return nlohmann::json{{"board", board_}};
+}
+
+namespace {
+const int kWinScore = 10;
+
+std::vector<int> legalCells(const TicTacToe& game) {
+    std::vector<int> cells;
+    for (int cellIndex = 0; cellIndex < 9; ++cellIndex) {
+        if (game.isLegal(game.currentPlayer(), Move{{cellIndex}})) cells.push_back(cellIndex);
+    }
+    return cells;
+}
+
+int minimaxScore(const TicTacToe& game, int computerPlayer, int depth) {
+    Result result = game.result();
+    if (result.status == Status::Won) {
+        return result.winner == computerPlayer ? kWinScore - depth : depth - kWinScore;
+    }
+    if (result.status == Status::Draw) return 0;
+
+    const bool computerToMove = game.currentPlayer() == computerPlayer;
+    int bestScore = computerToMove ? INT_MIN : INT_MAX;
+    for (int cellIndex : legalCells(game)) {
+        TicTacToe nextGame = game;
+        nextGame.apply(nextGame.currentPlayer(), Move{{cellIndex}});
+        int score = minimaxScore(nextGame, computerPlayer, depth + 1);
+        bestScore = computerToMove ? std::max(bestScore, score) : std::min(bestScore, score);
+    }
+    return bestScore;
+}
+
+int bestCell(const TicTacToe& game, const std::vector<int>& cells) {
+    const int computerPlayer = game.currentPlayer();
+    int chosenCell = cells.front();
+    int bestScore = INT_MIN;
+    for (int cellIndex : cells) {
+        TicTacToe nextGame = game;
+        nextGame.apply(computerPlayer, Move{{cellIndex}});
+        int score = minimaxScore(nextGame, computerPlayer, 1);
+        if (score > bestScore) {
+            bestScore = score;
+            chosenCell = cellIndex;
+        }
+    }
+    return chosenCell;
+}
+}
+
+std::optional<Move> TicTacToe::computerMove(ComputerLevel level, std::mt19937& randomEngine) const {
+    std::vector<int> cells = legalCells(*this);
+    if (cells.empty()) return std::nullopt;
+
+    bool playBest = level == ComputerLevel::Hard;
+    if (level == ComputerLevel::Medium) playBest = std::bernoulli_distribution(0.5)(randomEngine);
+    if (playBest) return Move{{bestCell(*this, cells)}};
+
+    std::uniform_int_distribution<std::size_t> pickCell(0, cells.size() - 1);
+    return Move{{cells[pickCell(randomEngine)]}};
 }

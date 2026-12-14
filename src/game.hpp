@@ -1,4 +1,6 @@
 #pragma once
+#include <optional>
+#include <random>
 #include <vector>
 #include <nlohmann/json.hpp>
 
@@ -15,6 +17,8 @@ struct Result {
     int winner = -1;
 };
 
+enum class ComputerLevel { Easy, Medium, Hard };
+
 // ממשק משותף לכל המשחקים. השרת ידבר רק איתו.
 class Game {
 public:
@@ -26,4 +30,6 @@ public:
     virtual bool apply(int player, const Move& move) = 0;
     virtual Result result() const = 0;
     virtual nlohmann::json viewFor(int viewer) const = 0;
+    virtual bool supportsComputer() const { return false; }
+    virtual std::optional<Move> computerMove(ComputerLevel, std::mt19937&) const { return std::nullopt; }
 };

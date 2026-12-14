@@ -69,10 +69,13 @@ std::vector<Outgoing> RoomManager::handleCreateRoom(ConnectionId sender, const C
     if (roomIdByConnection_.count(sender) > 0) return {errorTo(sender, "already in a room")};
     if (findRoomOfAccount(account->second)) return {errorTo(sender, "already playing in another room")};
     if (!isKnownGame(request.gameName)) return {errorTo(sender, "unknown game")};
+    if (request.computerLevel && !createGame(request.gameName)->supportsComputer()) {
+        return {errorTo(sender, "computer not available for this game")};
+    }
     if (rooms_.size() >= kMaxRooms) return {errorTo(sender, "all rooms are full, please try again later")};
 
     std::string roomId = generateRoomId();
-    Room& room = rooms_.emplace(roomId, Room(roomId, request.gameName)).first->second;
+    Room& room = rooms_.emplace(roomId, Room(roomId, request.gameName, request.computerLevel)).first->second;
     roomIdByConnection_[sender] = roomId;
 
     std::vector<Outgoing> outgoing;

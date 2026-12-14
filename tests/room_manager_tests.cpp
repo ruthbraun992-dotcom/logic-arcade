@@ -549,3 +549,46 @@ TEST_CASE("creating a room for an unknown game is rejected") {
     CHECK(reasonOf(outgoing[0]) == "unknown game");
     CHECK(typeOf(manager.handleMessage(1, createRoomText())[0]) == "room_created");
 }
+
+namespace {
+std::string computerRoomText(const std::string& level) {
+    return json{{"type", "create_room"}, {"game", "tictactoe"}, {"opponent", "computer"}, {"level", level}}.dump();
+}
+}
+
+TEST_CASE("a player can create a room against the computer and others can only watch") {
+    RoomManager manager;
+    manager.logIn(1, "Dana");
+    std::vector<Outgoing> created = manager.handleMessage(1, computerRoomText("medium"));
+    REQUIRE(created.size() == 3);
+    CHECK(typeOf(created[0]) == "room_created");
+    CHECK(json::parse(created[2].text)["playerNames"][1] == "Computer (Medium)");
+
+    std::string roomId = roomIdFrom(created);
+    std::vector<Outgoing> joined = joinRoom(manager, 2, roomId, "Ron");
+    CHECK(typeOf(joined[0]) == "spectating");
+
+    std::vector<Outgoing> moved = manager.handleMessage(1, moveText(4));
+    REQUIRE(moved.size() == 2);
+    CHECK(moved[1].target == 2);
+}
+
+TEST_CASE("a computer room is deleted when its player leaves") {
+    RoomManager manager;
+    manager.logIn(1, "Dana");
+    std::string roomId = roomIdFrom(manager.handleMessage(1, computerRoomText("easy")));
+    manager.handleMessage(1, json{{"type", "leave_room"}}.dump());
+
+    CHECK(reasonOf(manager.handleMessage(3, watchRoomText(roomId))[0]) == "room not found");
+}
+
+TEST_CASE("a computer room expires like any other room") {
+    RoomManager manager;
+    manager.logIn(1, "Dana");
+    std::string roomId = roomIdFrom(manager.handleMessage(1, computerRoomText("hard")));
+    const TimePoint disconnectTime = Clock::now();
+    manager.handleDisconnect(1, disconnectTime);
+    manager.sweepExpiredSeats(disconnectTime + kSeatHoldDuration);
+
+    CHECK(reasonOf(manager.handleMessage(3, watchRoomText(roomId))[0]) == "room not found");
+}

@@ -11,6 +11,7 @@ struct JoinRequest {
 
 struct CreateRoomRequest {
     std::string gameName;
+    std::optional<ComputerLevel> computerLevel;
 };
 
 struct JoinRoomRequest {
@@ -82,6 +83,7 @@ struct RoomStateView {
     Result result;
     std::vector<std::string> playerNames;
     std::vector<bool> playersConnected;
+    std::vector<bool> playersAreComputer;
     int spectatorCount = 0;
     std::vector<bool> rematchRequested;
     std::vector<bool> swapRequested;

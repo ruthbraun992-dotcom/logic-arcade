@@ -387,3 +387,77 @@ TEST_CASE("joined, spectating and state carry the game name") {
 TEST_CASE("a room cannot be built for an unknown game") {
     CHECK_THROWS(Room("abc", "nosuchgame"));
 }
+
+namespace {
+int markedCells(const json& state) {
+    int count = 0;
+    for (const auto& cell : state["view"]["board"]) {
+        if (cell != -1) ++count;
+    }
+    return count;
+}
+}
+
+TEST_CASE("a computer room seats the computer and answers each move at once") {
+    Room room("abc", "tictactoe", ComputerLevel::Hard);
+    auto joined = messagesTo(room.handleMessage(kDad, joinText("Dad")), kDad);
+    REQUIRE(joined.size() == 2);
+    CHECK(joined[0]["playerNumber"] == 0);
+    CHECK(joined[1]["playerNames"][1] == "Computer (Hard)");
+    CHECK(joined[1]["playersAreComputer"][1] == true);
+    CHECK(joined[1]["playersAreComputer"][0] == false);
+
+    auto afterMove = room.handleMessage(kDad, moveText(4));
+    REQUIRE(afterMove.size() == 1);
+    auto state = messagesTo(afterMove, kDad)[0];
+    CHECK(markedCells(state) == 2);
+    CHECK(state["playerToMove"] == 0);
+}
+
+TEST_CASE("a computer room counts as full and as empty when the human leaves") {
+    Room room("abc", "tictactoe", ComputerLevel::Easy);
+    room.handleMessage(kDad, joinText("Dad"));
+    CHECK(room.allSeatsTaken());
+    CHECK_FALSE(room.isEmpty());
+    CHECK(messagesTo(room.handleMessage(kMom, joinText("Mom")), kMom)[0]["reason"] == "room is full");
+    CHECK_FALSE(room.hasSeatFor("Computer (Easy)"));
+
+    room.leaveSeat(kDad);
+    CHECK(room.isEmpty());
+}
+
+TEST_CASE("the computer agrees to a swap at once and moves first when it starts") {
+    Room room("abc", "tictactoe", ComputerLevel::Hard);
+    room.handleMessage(kDad, joinText("Dad"));
+    room.handleMessage(kDad, moveText(4));
+
+    auto outgoing = room.requestSwap(kDad);
+    auto toDad = messagesTo(outgoing, kDad);
+    REQUIRE(toDad.size() == 2);
+    CHECK(toDad[0]["type"] == "joined");
+    CHECK(toDad[0]["playerNumber"] == 1);
+    CHECK(toDad[1]["playerNames"][0] == "Computer (Hard)");
+    CHECK(markedCells(toDad[1]) == 1);
+    CHECK(toDad[1]["playerToMove"] == 1);
+    CHECK(toDad[1]["swapRequested"][0] == false);
+}
+
+TEST_CASE("the computer agrees to a rematch at once and starts the next game") {
+    Room room("abc", "tictactoe", ComputerLevel::Hard);
+    auto state = messagesTo(room.handleMessage(kDad, joinText("Dad")), kDad)[1];
+    while (state["status"] == "inProgress") {
+        int freeCell = 0;
+        while (state["view"]["board"][freeCell] != -1) ++freeCell;
+        state = messagesTo(room.handleMessage(kDad, moveText(freeCell)), kDad)[0];
+    }
+
+    auto toDad = messagesTo(room.requestRematch(kDad), kDad);
+    REQUIRE(toDad.size() == 2);
+    CHECK(toDad[0]["playerNumber"] == 1);
+    CHECK(toDad[1]["status"] == "inProgress");
+    CHECK(markedCells(toDad[1]) == 1);
+}
+
+TEST_CASE("a computer room can be built for tic tac toe") {
+    CHECK_NOTHROW(Room("abc", "tictactoe", ComputerLevel::Medium));
+}

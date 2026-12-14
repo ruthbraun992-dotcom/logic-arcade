@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <memory>
 #include <optional>
+#include <random>
 #include <string>
 #include <vector>
 #include "game.hpp"
@@ -23,7 +24,8 @@ struct Outgoing {
 
 class Room {
 public:
-    explicit Room(std::string roomId = "", std::string gameName = kDefaultGameName);
+    explicit Room(std::string roomId = "", std::string gameName = kDefaultGameName,
+                  std::optional<ComputerLevel> computerLevel = std::nullopt);
 
     std::vector<Outgoing> handleMessage(ConnectionId sender, const std::string& text);
     std::vector<Outgoing> handleDisconnect(ConnectionId connection, TimePoint now = Clock::now());
@@ -53,6 +55,7 @@ private:
         std::string accountName;
         bool connected = true;
         TimePoint disconnectedAt{};
+        bool isComputer = false;
     };
 
     std::optional<int> seatOf(ConnectionId connection) const;
@@ -66,6 +69,8 @@ private:
     std::vector<Outgoing> startNewGame(bool swapSeats);
     bool isGameOver() const;
     void resetGame();
+    void playComputerTurns();
+    void markComputerRequests(std::vector<bool>& requested) const;
 
     std::string roomId_;
     std::string gameName_;
@@ -74,4 +79,6 @@ private:
     std::vector<ConnectionId> spectators_;
     std::vector<bool> rematchRequested_;
     std::vector<bool> swapRequested_;
+    std::optional<ComputerLevel> computerLevel_;
+    std::mt19937 randomEngine_{std::random_device{}()};
 };
