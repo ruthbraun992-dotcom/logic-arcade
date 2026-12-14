@@ -1,0 +1,72 @@
+  body {
+    font-family: system-ui, sans-serif;
+    background: #f4f4f6;
+    color: #222;
+    margin: 0;
+    padding: 24px;
+  }
+  main {
+    max-width: 360px;
+    margin: 0 auto;
+    text-align: center;
+  }
+   #joinForm {
+    margin-bottom: 16px;
+  }
+  #authForm {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+  #authForm input {
+    padding: 8px;
+    font-size: 16px;
+  }
+  button {
+    font-size: 16px;
+    cursor: pointer;
+  }
+  #board {
+    display: grid;
+    grid-template-columns: repeat(3, 100px);
+    grid-template-rows: repeat(3, 100px);
+    gap: 6px;
+    justify-content: center;
+    margin: 16px 0;
+  }
+  .cell {
+    font-size: 48px;
+    font-weight: bold;
+    background: #fff;
+    border: 2px solid #888;
+    border-radius: 8px;
+  }
+  .cell:hover {
+    background: #e8eefc;
+  }
+  #playersLine {
+    min-height: 1.4em;
+    font-weight: bold;
+  }
+  #statusLine {
+    min-height: 1.4em;
+    font-size: 18px;
+  }
+  #errorLine {
+    min-height: 1.4em;
+    color: #b00020;
+  }
+  #inviteArea {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+  #inviteLinkInput {
+    flex: 1;
+    padding: 8px;
+    font-size: 14px;
+  }
+  [hidden] {
+    display: none !important;
+  }
