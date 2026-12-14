@@ -81,6 +81,17 @@ body {
   #playButton {
     margin: 8px 0 16px;
     padding: 8px 24px;
+  }  #gameControls {
+    margin: 8px 0 16px;
+  }
+  #gameControls button {
+    margin: 4px;
+  }
+  #requestLine {
+    font-weight: bold;
+  }
+  #newRoomButton {
+    margin: 8px 0 16px;
   }
   #errorLine {
     min-height: 1.4em;
