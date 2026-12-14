@@ -27,7 +27,7 @@ body {
     font-size: 16px;
     cursor: pointer;
   }
-  #board {
+  .tictactoe-board {
     display: grid;
     grid-template-columns: repeat(3, 100px);
     grid-template-rows: repeat(3, 100px);
@@ -52,6 +52,11 @@ body {
   }
   .cell:disabled:hover {
     background: #fff;
+  }
+  #gameButtons {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
   }
   #spectatorBanner {
     background: #fff4d6;
@@ -81,7 +86,8 @@ body {
   #playButton {
     margin: 8px 0 16px;
     padding: 8px 24px;
-  }  #gameControls {
+  }
+  #gameControls {
     margin: 8px 0 16px;
   }
   #gameControls button {
