@@ -1,28 +1,47 @@
 #include "room.hpp"
 #include <algorithm>
+#include <stdexcept>
 #include <utility>
+#include "game_catalog.hpp"
 
 namespace {
+const int kSpectatorViewer = -1;
+
 Outgoing errorTo(ConnectionId target, const std::string& reason) {
     return {target, makeErrorMessage(reason)};
 }
+
+bool all(const std::vector<bool>& flags) {
+    return std::all_of(flags.begin(), flags.end(), [](bool flag) { return flag; });
 }
 
-Room::Room(std::string roomId) : roomId_(std::move(roomId)) {}
+bool any(const std::vector<bool>& flags) {
+    return std::any_of(flags.begin(), flags.end(), [](bool flag) { return flag; });
+}
+}
+
+Room::Room(std::string roomId, std::string gameName)
+    : roomId_(std::move(roomId)), gameName_(std::move(gameName)), game_(createGame(gameName_)) {
+    if (!game_) throw std::invalid_argument("unknown game: " + gameName_);
+    const std::size_t seatCount = static_cast<std::size_t>(game_->playerCount());
+    seats_.resize(seatCount);
+    rematchRequested_.assign(seatCount, false);
+    swapRequested_.assign(seatCount, false);
+}
 
 std::optional<int> Room::seatOf(ConnectionId connection) const {
-    for (int seatNumber = 0; seatNumber < 2; ++seatNumber) {
-        if (seats_[seatNumber] && seats_[seatNumber]->connected &&
-            seats_[seatNumber]->connection == connection) {
-            return seatNumber;
-        }
+    for (std::size_t seatNumber = 0; seatNumber < seats_.size(); ++seatNumber) {
+        const auto& seat = seats_[seatNumber];
+        if (seat && seat->connected && seat->connection == connection) return static_cast<int>(seatNumber);
     }
     return std::nullopt;
 }
 
 std::optional<int> Room::seatOfAccount(const std::string& accountName) const {
-    for (int seatNumber = 0; seatNumber < 2; ++seatNumber) {
-        if (seats_[seatNumber] && seats_[seatNumber]->accountName == accountName) return seatNumber;
+    for (std::size_t seatNumber = 0; seatNumber < seats_.size(); ++seatNumber) {
+        if (seats_[seatNumber] && seats_[seatNumber]->accountName == accountName) {
+            return static_cast<int>(seatNumber);
+        }
     }
     return std::nullopt;
 }
@@ -45,50 +64,64 @@ const std::vector<ConnectionId>& Room::spectators() const {
     return spectators_;
 }
 
-bool Room::bothSeatsTaken() const {
-    return seats_[0].has_value() && seats_[1].has_value();
+const std::string& Room::gameName() const {
+    return gameName_;
+}
+
+bool Room::allSeatsTaken() const {
+    return std::all_of(seats_.begin(), seats_.end(), [](const auto& seat) { return seat.has_value(); });
 }
 
 bool Room::isEmpty() const {
-    return !seats_[0].has_value() && !seats_[1].has_value();
+    return std::none_of(seats_.begin(), seats_.end(), [](const auto& seat) { return seat.has_value(); });
 }
 
-bool Room::bothPlayersConnected() const {
-    return bothSeatsTaken() && seats_[0]->connected && seats_[1]->connected;
+bool Room::allPlayersConnected() const {
+    return std::all_of(seats_.begin(), seats_.end(),
+                       [](const auto& seat) { return seat.has_value() && seat->connected; });
+}
+
+RoomStateView Room::stateView() const {
+    RoomStateView view;
+    view.gameName = gameName_;
+    view.playerToMove = game_->currentPlayer();
+    view.result = game_->result();
+    view.playerNames.assign(seats_.size(), "");
+    view.playersConnected.assign(seats_.size(), false);
+    for (std::size_t seatNumber = 0; seatNumber < seats_.size(); ++seatNumber) {
+        if (seats_[seatNumber]) {
+            view.playerNames[seatNumber] = seats_[seatNumber]->accountName;
+            view.playersConnected[seatNumber] = seats_[seatNumber]->connected;
+        }
+    }
+    view.spectatorCount = static_cast<int>(spectators_.size());
+    view.rematchRequested = rematchRequested_;
+    view.swapRequested = swapRequested_;
+    return view;
 }
 
 std::vector<Outgoing> Room::stateForEveryone() const {
-    std::array<int, 9> board;
-    for (int cellIndex = 0; cellIndex < 9; ++cellIndex) {
-        board[cellIndex] = game_.cellOwner(cellIndex);
-    }
-
-    std::array<std::string, 2> playerNames;
-    std::array<bool, 2> playersConnected = {false, false};
-    for (int seatNumber = 0; seatNumber < 2; ++seatNumber) {
-        if (seats_[seatNumber]) {
-            playerNames[seatNumber] = seats_[seatNumber]->accountName;
-            playersConnected[seatNumber] = seats_[seatNumber]->connected;
-        }
-    }
-
-    const std::string stateText = makeStateMessage(board, game_.currentPlayer(), game_.result(), playerNames,
-                                                   playersConnected, static_cast<int>(spectators_.size()),
-                                                   rematchRequested_, swapRequested_);
-
+    RoomStateView view = stateView();
     std::vector<Outgoing> outgoing;
-    for (const auto& seat : seats_) {
-        if (seat && seat->connected) outgoing.push_back({seat->connection, stateText});
+    for (std::size_t seatNumber = 0; seatNumber < seats_.size(); ++seatNumber) {
+        const auto& seat = seats_[seatNumber];
+        if (!seat || !seat->connected) continue;
+        view.gameView = game_->viewFor(static_cast<int>(seatNumber));
+        outgoing.push_back({seat->connection, makeStateMessage(view)});
     }
-    for (ConnectionId spectator : spectators_) {
-        outgoing.push_back({spectator, stateText});
+    if (!spectators_.empty()) {
+        view.gameView = game_->viewFor(kSpectatorViewer);
+        const std::string spectatorText = makeStateMessage(view);
+        for (ConnectionId spectator : spectators_) {
+            outgoing.push_back({spectator, spectatorText});
+        }
     }
     return outgoing;
 }
 
 std::vector<Outgoing> Room::joinedAndState(ConnectionId sender, int seatNumber) const {
     std::vector<Outgoing> outgoing;
-    outgoing.push_back({sender, makeJoinedMessage(seatNumber, roomId_)});
+    outgoing.push_back({sender, makeJoinedMessage(seatNumber, roomId_, gameName_)});
     std::vector<Outgoing> stateMessages = stateForEveryone();
     outgoing.insert(outgoing.end(), stateMessages.begin(), stateMessages.end());
     return outgoing;
@@ -97,10 +130,10 @@ std::vector<Outgoing> Room::joinedAndState(ConnectionId sender, int seatNumber) 
 std::vector<Outgoing> Room::handleJoin(ConnectionId sender, const JoinRequest& request) {
     if (seatOf(sender)) return {errorTo(sender, "already joined")};
 
-    for (int seatNumber = 0; seatNumber < 2; ++seatNumber) {
+    for (std::size_t seatNumber = 0; seatNumber < seats_.size(); ++seatNumber) {
         if (!seats_[seatNumber]) {
             seats_[seatNumber] = Seat{sender, request.displayName};
-            return joinedAndState(sender, seatNumber);
+            return joinedAndState(sender, static_cast<int>(seatNumber));
         }
     }
     return {errorTo(sender, "room is full")};
@@ -120,7 +153,7 @@ std::vector<Outgoing> Room::addSpectator(ConnectionId sender) {
     spectators_.push_back(sender);
 
     std::vector<Outgoing> outgoing;
-    outgoing.push_back({sender, makeSpectatingMessage(roomId_)});
+    outgoing.push_back({sender, makeSpectatingMessage(roomId_, gameName_)});
     std::vector<Outgoing> stateMessages = stateForEveryone();
     outgoing.insert(outgoing.end(), stateMessages.begin(), stateMessages.end());
     return outgoing;
@@ -137,7 +170,7 @@ std::vector<Outgoing> Room::seatSpectator(ConnectionId sender, const std::string
     if (seatOf(sender)) return {errorTo(sender, "already joined")};
     auto found = std::find(spectators_.begin(), spectators_.end(), sender);
     if (found == spectators_.end()) return {errorTo(sender, "watch the room first")};
-    if (bothSeatsTaken()) return {errorTo(sender, "room is full")};
+    if (allSeatsTaken()) return {errorTo(sender, "room is full")};
     spectators_.erase(found);
     return handleJoin(sender, JoinRequest{accountName});
 }
@@ -147,8 +180,8 @@ std::vector<Outgoing> Room::handleMove(ConnectionId sender, const MoveRequest& r
     if (!seatNumber) {
         return {errorTo(sender, hasSpectator(sender) ? "spectators cannot move" : "join before moving")};
     }
-    if (!bothPlayersConnected()) return {errorTo(sender, "waiting for an opponent")};
-    if (!game_.apply(*seatNumber, request.move)) return {errorTo(sender, "illegal move")};
+    if (!allPlayersConnected()) return {errorTo(sender, "waiting for an opponent")};
+    if (!game_->apply(*seatNumber, request.move)) return {errorTo(sender, "illegal move")};
     return stateForEveryone();
 }
 
@@ -183,18 +216,19 @@ std::vector<Outgoing> Room::releaseExpiredSeats(TimePoint now) {
 }
 
 bool Room::isGameOver() const {
-    return game_.result().status != Status::InProgress;
+    return game_->result().status != Status::InProgress;
 }
 
 void Room::resetGame() {
-    game_ = TicTacToe();
-    rematchRequested_ = {false, false};
-    swapRequested_ = {false, false};
+    game_ = createGame(gameName_);
+    rematchRequested_.assign(seats_.size(), false);
+    swapRequested_.assign(seats_.size(), false);
 }
 
 std::optional<Outgoing> Room::rejectRequest(ConnectionId sender) const {
     if (!seatOf(sender)) return errorTo(sender, "only players can do that");
-    if (!bothSeatsTaken()) return errorTo(sender, "waiting for an opponent");
+    if (seats_.size() != 2) return errorTo(sender, "not available for this game");
+    if (!allSeatsTaken()) return errorTo(sender, "waiting for an opponent");
     return std::nullopt;
 }
 
@@ -202,9 +236,11 @@ std::vector<Outgoing> Room::startNewGame(bool swapSeats) {
     if (swapSeats) std::swap(seats_[0], seats_[1]);
     resetGame();
     std::vector<Outgoing> outgoing;
-    for (int seatNumber = 0; seatNumber < 2; ++seatNumber) {
-        if (seats_[seatNumber] && seats_[seatNumber]->connected) {
-            outgoing.push_back({seats_[seatNumber]->connection, makeJoinedMessage(seatNumber, roomId_)});
+    for (std::size_t seatNumber = 0; seatNumber < seats_.size(); ++seatNumber) {
+        const auto& seat = seats_[seatNumber];
+        if (seat && seat->connected) {
+            outgoing.push_back(
+                {seat->connection, makeJoinedMessage(static_cast<int>(seatNumber), roomId_, gameName_)});
         }
     }
     std::vector<Outgoing> stateMessages = stateForEveryone();
@@ -216,21 +252,21 @@ std::vector<Outgoing> Room::requestRematch(ConnectionId sender) {
     if (std::optional<Outgoing> rejection = rejectRequest(sender)) return {*rejection};
     if (!isGameOver()) return {errorTo(sender, "game is not over")};
     rematchRequested_[*seatOf(sender)] = true;
-    if (rematchRequested_[0] && rematchRequested_[1]) return startNewGame(true);
+    if (all(rematchRequested_)) return startNewGame(true);
     return stateForEveryone();
 }
 
 std::vector<Outgoing> Room::requestSwap(ConnectionId sender) {
     if (std::optional<Outgoing> rejection = rejectRequest(sender)) return {*rejection};
     swapRequested_[*seatOf(sender)] = true;
-    if (swapRequested_[0] && swapRequested_[1]) return startNewGame(!isGameOver());
+    if (all(swapRequested_)) return startNewGame(!isGameOver());
     return stateForEveryone();
 }
 
-std::vector<Outgoing> Room::declineRequest(ConnectionId sender, std::array<bool, 2>& requested) {
+std::vector<Outgoing> Room::declineRequest(ConnectionId sender, std::vector<bool>& requested) {
     if (!seatOf(sender)) return {errorTo(sender, "only players can do that")};
-    if (!requested[0] && !requested[1]) return {};
-    requested = {false, false};
+    if (!any(requested)) return {};
+    requested.assign(requested.size(), false);
     return stateForEveryone();
 }
 

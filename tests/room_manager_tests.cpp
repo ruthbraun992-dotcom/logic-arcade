@@ -6,7 +6,7 @@ using nlohmann::json;
 
 namespace {
 std::string createRoomText() {
-    return json{{"type", "create_room"}}.dump();
+    return json{{"type", "create_room"}, {"game", "tictactoe"}}.dump();
 }
 
 std::string joinRoomText(const std::string& roomId) {
@@ -25,7 +25,7 @@ std::vector<Outgoing> joinRoom(RoomManager& manager, ConnectionId connection, co
 }
 
 std::string moveText(int cell) {
-    return json{{"type", "move"}, {"cell", cell}}.dump();
+    return json{{"type", "move"}, {"values", {cell}}}.dump();
 }
 
 std::string takeOverText() {
@@ -538,4 +538,14 @@ TEST_CASE("rematch and swap reach the room of the sender") {
     CHECK(swapped[1].target == 1);
     CHECK(json::parse(swapped[1].text)["playerNumber"] == 1);
     CHECK(manager.handleMessage(2, moveText(0)).size() == 2);
+}
+
+TEST_CASE("creating a room for an unknown game is rejected") {
+    RoomManager manager;
+    manager.logIn(1, "Dana");
+    std::string text = json{{"type", "create_room"}, {"game", "nosuchgame"}}.dump();
+    std::vector<Outgoing> outgoing = manager.handleMessage(1, text);
+    REQUIRE(outgoing.size() == 1);
+    CHECK(reasonOf(outgoing[0]) == "unknown game");
+    CHECK(typeOf(manager.handleMessage(1, createRoomText())[0]) == "room_created");
 }

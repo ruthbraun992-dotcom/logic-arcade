@@ -1,5 +1,6 @@
 #include "room_manager.hpp"
 #include <random>
+#include "game_catalog.hpp"
 
 namespace {
 const std::string kRoomIdAlphabet = "abcdefghjkmnpqrstuvwxyz23456789";
@@ -62,15 +63,16 @@ std::vector<Outgoing> RoomManager::returnToSeat(ConnectionId sender, const std::
     return room.reconnectAccount(sender, accountName);
 }
 
-std::vector<Outgoing> RoomManager::handleCreateRoom(ConnectionId sender) {
+std::vector<Outgoing> RoomManager::handleCreateRoom(ConnectionId sender, const CreateRoomRequest& request) {
     auto account = accountNameByConnection_.find(sender);
     if (account == accountNameByConnection_.end()) return {errorTo(sender, "log in first")};
     if (roomIdByConnection_.count(sender) > 0) return {errorTo(sender, "already in a room")};
     if (findRoomOfAccount(account->second)) return {errorTo(sender, "already playing in another room")};
+    if (!isKnownGame(request.gameName)) return {errorTo(sender, "unknown game")};
     if (rooms_.size() >= kMaxRooms) return {errorTo(sender, "all rooms are full, please try again later")};
 
     std::string roomId = generateRoomId();
-    Room& room = rooms_.emplace(roomId, Room(roomId)).first->second;
+    Room& room = rooms_.emplace(roomId, Room(roomId, request.gameName)).first->second;
     roomIdByConnection_[sender] = roomId;
 
     std::vector<Outgoing> outgoing;
@@ -94,7 +96,7 @@ std::vector<Outgoing> RoomManager::handleJoinRoom(ConnectionId sender, const Joi
     if (found == rooms_.end()) return {errorTo(sender, "room not found")};
 
     Room& room = found->second;
-    if (room.bothSeatsTaken()) return watchRoom(sender, request.roomId);
+    if (room.allSeatsTaken()) return watchRoom(sender, request.roomId);
 
     roomIdByConnection_[sender] = request.roomId;
     return room.handleJoin(sender, JoinRequest{account->second});
@@ -160,7 +162,7 @@ std::vector<Outgoing> RoomManager::resumeSeat(ConnectionId connection) {
 
     if (!spectating) return {};
     Room& watchedRoom = rooms_.at(roomIdByConnection_.at(connection));
-    if (watchedRoom.bothSeatsTaken()) return {};
+    if (watchedRoom.allSeatsTaken()) return {};
     return watchedRoom.seatSpectator(connection, account->second);
 }
 
@@ -209,7 +211,7 @@ std::vector<Outgoing> RoomManager::handleLeaveRoom(ConnectionId sender) {
 std::vector<Outgoing> RoomManager::handleMessage(ConnectionId sender, const std::string& text) {
     std::optional<ClientMessage> message = parseClientMessage(text);
     if (!message) return {errorTo(sender, "invalid message")};
-    if (message->createRoom) return handleCreateRoom(sender);
+    if (message->createRoom) return handleCreateRoom(sender, *message->createRoom);
     if (message->joinRoom) return handleJoinRoom(sender, *message->joinRoom);
     if (message->watchRoom) return handleWatchRoom(sender, *message->watchRoom);
     if (message->play) return handlePlay(sender);

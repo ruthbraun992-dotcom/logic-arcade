@@ -80,3 +80,11 @@ TEST_CASE("full board without a winner is a draw") {
     REQUIRE(game.result().status == Status::Draw);
     REQUIRE(game.result().winner == -1);
 }
+TEST_CASE("the view shows the board to everyone") {
+    TicTacToe game;
+    game.apply(0, cellMove(4));
+    nlohmann::json playerView = game.viewFor(1);
+    CHECK(playerView["board"][4] == 0);
+    CHECK(playerView["board"][0] == TicTacToe::kEmptyCell);
+    CHECK(game.viewFor(-1) == playerView);
+}

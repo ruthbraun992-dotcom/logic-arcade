@@ -10,7 +10,7 @@ std::string joinText(const std::string& displayName) {
 }
 
 std::string moveText(int cellIndex) {
-    return json{{"type", "move"}, {"cell", cellIndex}}.dump();
+    return json{{"type", "move"}, {"values", {cellIndex}}}.dump();
 }
 
 std::vector<json> messagesTo(const std::vector<Outgoing>& outgoing, ConnectionId target) {
@@ -78,7 +78,7 @@ TEST_CASE("legal move sends the new state to both players") {
     for (ConnectionId player : {kDad, kMom}) {
         auto messages = messagesTo(outgoing, player);
         REQUIRE(messages.size() == 1);
-        REQUIRE(messages[0]["board"][4] == 0);
+        REQUIRE(messages[0]["view"]["board"][4] == 0);
         REQUIRE(messages[0]["playerToMove"] == 1);
     }
 }
@@ -113,7 +113,7 @@ TEST_CASE("disconnect keeps the seat and the game and notifies the opponent") {
     auto outgoing = room.handleDisconnect(kDad);
     REQUIRE(outgoing.size() == 1);
     auto stateToMom = messagesTo(outgoing, kMom)[0];
-    REQUIRE(stateToMom["board"][4] == 0);
+    REQUIRE(stateToMom["view"]["board"][4] == 0);
     REQUIRE(stateToMom["playerNames"][0] == "Dad");
     REQUIRE(stateToMom["playersConnected"][0] == false);
 
@@ -135,7 +135,7 @@ TEST_CASE("reconnecting by account restores the seat and the game") {
     REQUIRE(toDad.size() == 2);
     REQUIRE(toDad[0]["type"] == "joined");
     REQUIRE(toDad[0]["playerNumber"] == 0);
-    REQUIRE(toDad[1]["board"][4] == 0);
+    REQUIRE(toDad[1]["view"]["board"][4] == 0);
     REQUIRE(messagesTo(outgoing, kMom)[0]["playersConnected"][0] == true);
     CHECK(room.connectionOfAccount("Dad") == kNewDadConnection);
 }
@@ -162,7 +162,7 @@ TEST_CASE("a seat is released only after the hold duration and the game is reset
     auto outgoing = room.releaseExpiredSeats(disconnectTime + kSeatHoldDuration);
     REQUIRE(outgoing.size() == 1);
     auto stateToMom = messagesTo(outgoing, kMom)[0];
-    CHECK(stateToMom["board"][4] == -1);
+    CHECK(stateToMom["view"]["board"][4] == -1);
     CHECK(stateToMom["playerNames"][0] == "");
 
     auto newJoin = room.handleMessage(kThirdVisitor, joinText("Guest"));
@@ -267,7 +267,7 @@ TEST_CASE("a rematch starts only when both players ask and the starting player a
     CHECK(toDad[0]["type"] == "joined");
     CHECK(toDad[0]["playerNumber"] == 1);
     CHECK(toMom[0]["playerNumber"] == 0);
-    CHECK(toMom[1]["board"][0] == -1);
+    CHECK(toMom[1]["view"]["board"][0] == -1);
     CHECK(toMom[1]["status"] == "inProgress");
     CHECK(toMom[1]["playerNames"][0] == "Mom");
     CHECK(toMom[1]["rematchRequested"][0] == false);
@@ -297,13 +297,13 @@ TEST_CASE("a swap in the middle of a game restarts it with the seats swapped") {
 
     auto firstRequest = room.requestSwap(kDad);
     CHECK(messagesTo(firstRequest, kMom)[0]["swapRequested"][0] == true);
-    CHECK(messagesTo(firstRequest, kMom)[0]["board"][4] == 0);
+    CHECK(messagesTo(firstRequest, kMom)[0]["view"]["board"][4] == 0);
 
     auto secondRequest = room.requestSwap(kMom);
     auto toMom = messagesTo(secondRequest, kMom);
     REQUIRE(toMom.size() == 2);
     CHECK(toMom[0]["playerNumber"] == 0);
-    CHECK(toMom[1]["board"][4] == -1);
+    CHECK(toMom[1]["view"]["board"][4] == -1);
     CHECK(toMom[1]["swapRequested"][0] == false);
 }
 
@@ -369,7 +369,21 @@ TEST_CASE("leaving a seat frees it and resets the game") {
     auto stateToDad = messagesTo(outgoing, kDad);
     REQUIRE(stateToDad.size() == 1);
     CHECK(stateToDad[0]["playerNames"][1] == "");
-    CHECK(stateToDad[0]["board"][4] == -1);
+    CHECK(stateToDad[0]["view"]["board"][4] == -1);
     CHECK_FALSE(room.hasSeatFor("Mom"));
     CHECK(room.leaveSeat(kMom).empty());
+}
+
+TEST_CASE("joined, spectating and state carry the game name") {
+    Room room("abc", "tictactoe");
+    auto joined = messagesTo(room.handleMessage(kDad, joinText("Dad")), kDad);
+    CHECK(joined[0]["game"] == "tictactoe");
+    CHECK(joined[1]["game"] == "tictactoe");
+    CHECK(joined[1]["playerNames"].size() == 2);
+    CHECK(messagesTo(room.addSpectator(kGrandma), kGrandma)[0]["game"] == "tictactoe");
+    CHECK(room.gameName() == "tictactoe");
+}
+
+TEST_CASE("a room cannot be built for an unknown game") {
+    CHECK_THROWS(Room("abc", "nosuchgame"));
 }

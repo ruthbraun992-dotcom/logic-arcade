@@ -1,5 +1,6 @@
 #pragma once
 #include <vector>
+#include <nlohmann/json.hpp>
 
 // מהלך כללי: רשימת מספרים. באיקס עיגול: {אינדקס תא 0..8}.
 struct Move {
@@ -24,4 +25,5 @@ public:
     // מבצע את המהלך אם הוא חוקי ומחזיר true. אחרת לא משנה כלום ומחזיר false.
     virtual bool apply(int player, const Move& move) = 0;
     virtual Result result() const = 0;
+    virtual nlohmann::json viewFor(int viewer) const = 0;
 };

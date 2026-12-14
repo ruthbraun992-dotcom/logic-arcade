@@ -5,6 +5,7 @@ using nlohmann::json;
 
 namespace {
 const size_t kMaxDisplayNameLength = 20;
+const size_t kMaxMoveValues = 100;
 
 
 std::optional<std::string> readDisplayName(const json& parsed) {
@@ -20,6 +21,24 @@ std::optional<std::string> readDisplayName(const json& parsed) {
 std::optional<std::string> readString(const json& parsed, const char* key) {
     if (!parsed.contains(key) || !parsed[key].is_string()) return std::nullopt;
     return parsed[key].get<std::string>();
+}
+
+std::optional<Move> readMove(const json& parsed) {
+    if (!parsed.contains("values") || !parsed["values"].is_array()) return std::nullopt;
+    const json& values = parsed["values"];
+    if (values.empty() || values.size() > kMaxMoveValues) return std::nullopt;
+    Move move;
+    for (const json& value : values) {
+        if (!value.is_number_integer()) return std::nullopt;
+        move.values.push_back(value.get<int>());
+    }
+    return move;
+}
+
+std::string statusText(Status status) {
+    if (status == Status::Won) return "won";
+    if (status == Status::Draw) return "draw";
+    return "inProgress";
 }
 }
 
@@ -40,7 +59,9 @@ std::optional<ClientMessage> parseClientMessage(const std::string& text) {
     }
 
     if (type == "create_room") {
-        message.createRoom = CreateRoomRequest{};
+        std::optional<std::string> gameName = readString(parsed, "game");
+        if (!gameName) return std::nullopt;
+        message.createRoom = CreateRoomRequest{*gameName};
         return message;
     }
     if (type == "join_room") {
@@ -123,18 +144,17 @@ std::optional<ClientMessage> parseClientMessage(const std::string& text) {
     }
 
     if (type == "move") {
-        if (!parsed.contains("cell") || !parsed["cell"].is_number_integer()) {
-            return std::nullopt;
-        }
-        message.move = MoveRequest{Move{{parsed["cell"].get<int>()}}};
+        std::optional<Move> move = readMove(parsed);
+        if (!move) return std::nullopt;
+        message.move = MoveRequest{*move};
         return message;
     }
 
     return std::nullopt;
 }
 
-std::string makeJoinedMessage(int playerNumber, const std::string& roomId) {
-    return json{{"type", "joined"}, {"playerNumber", playerNumber}, {"roomId", roomId}}.dump();
+std::string makeJoinedMessage(int playerNumber, const std::string& roomId, const std::string& gameName) {
+    return json{{"type", "joined"}, {"playerNumber", playerNumber}, {"roomId", roomId}, {"game", gameName}}.dump();
 }
 
 std::string makeSeatElsewhereMessage(const std::string& roomId) {
@@ -145,8 +165,8 @@ std::string makeMovedElsewhereMessage() {
     return json{{"type", "moved_elsewhere"}}.dump();
 }
 
-std::string makeSpectatingMessage(const std::string& roomId) {
-    return json{{"type", "spectating"}, {"roomId", roomId}}.dump();
+std::string makeSpectatingMessage(const std::string& roomId, const std::string& gameName) {
+    return json{{"type", "spectating"}, {"roomId", roomId}, {"game", gameName}}.dump();
 }
 
 std::string makeRoomClosedMessage() {
@@ -165,27 +185,20 @@ std::string makeErrorMessage(const std::string& reason) {
     return json{{"type", "error"}, {"reason", reason}}.dump();
 }
 
-std::string makeStateMessage(const std::array<int, 9>& board, int playerToMove, const Result& result,
-                             const std::array<std::string, 2>& playerNames,
-                             const std::array<bool, 2>& playersConnected,
-                             int spectatorCount,
-                             const std::array<bool, 2>& rematchRequested,
-                             const std::array<bool, 2>& swapRequested) {
-    std::string status = "inProgress";
-    if (result.status == Status::Won) status = "won";
-    if (result.status == Status::Draw) status = "draw";
+std::string makeStateMessage(const RoomStateView& view) {
     return json{
         {"type", "state"},
-        {"board", board},
-        {"playerToMove", playerToMove},
-        {"status", status},
-        {"winner", result.winner},
-        {"playerNames", playerNames},
-        {"playersConnected", playersConnected},
-        {"spectatorCount", spectatorCount},
-        {"rematchRequested", rematchRequested},
-        {"swapRequested", swapRequested}
-      }.dump();
+        {"game", view.gameName},
+        {"playerToMove", view.playerToMove},
+        {"status", statusText(view.result.status)},
+        {"winner", view.result.winner},
+        {"playerNames", view.playerNames},
+        {"playersConnected", view.playersConnected},
+        {"spectatorCount", view.spectatorCount},
+        {"rematchRequested", view.rematchRequested},
+        {"swapRequested", view.swapRequested},
+        {"view", view.gameView}
+    }.dump();
 }
 
 std::string makeLoggedInMessage(const std::string& username, const std::string& sessionToken) {

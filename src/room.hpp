@@ -1,12 +1,12 @@
 #pragma once
-#include <array>
 #include <chrono>
 #include <cstddef>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
+#include "game.hpp"
 #include "protocol.hpp"
-#include "tictactoe.hpp"
 
 using ConnectionId = int;
 
@@ -14,6 +14,7 @@ using Clock = std::chrono::steady_clock;
 using TimePoint = Clock::time_point;
 inline constexpr std::chrono::minutes kSeatHoldDuration{10};
 inline constexpr std::size_t kMaxSpectators = 10;
+inline constexpr const char* kDefaultGameName = "tictactoe";
 
 struct Outgoing {
     ConnectionId target;
@@ -22,7 +23,7 @@ struct Outgoing {
 
 class Room {
 public:
-    explicit Room(std::string roomId = "");
+    explicit Room(std::string roomId = "", std::string gameName = kDefaultGameName);
 
     std::vector<Outgoing> handleMessage(ConnectionId sender, const std::string& text);
     std::vector<Outgoing> handleDisconnect(ConnectionId connection, TimePoint now = Clock::now());
@@ -42,7 +43,8 @@ public:
     std::optional<ConnectionId> connectionOfAccount(const std::string& accountName) const;
     bool hasSpectator(ConnectionId connection) const;
     const std::vector<ConnectionId>& spectators() const;
-    bool bothSeatsTaken() const;
+    const std::string& gameName() const;
+    bool allSeatsTaken() const;
     bool isEmpty() const;
 
 private:
@@ -50,24 +52,26 @@ private:
         ConnectionId connection;
         std::string accountName;
         bool connected = true;
-        TimePoint disconnectedAt;
+        TimePoint disconnectedAt{};
     };
 
     std::optional<int> seatOf(ConnectionId connection) const;
     std::optional<int> seatOfAccount(const std::string& accountName) const;
-    bool bothPlayersConnected() const;
+    bool allPlayersConnected() const;
+    RoomStateView stateView() const;
     std::vector<Outgoing> stateForEveryone() const;
     std::vector<Outgoing> joinedAndState(ConnectionId sender, int seatNumber) const;
     std::optional<Outgoing> rejectRequest(ConnectionId sender) const;
-    std::vector<Outgoing> declineRequest(ConnectionId sender, std::array<bool, 2>& requested);
+    std::vector<Outgoing> declineRequest(ConnectionId sender, std::vector<bool>& requested);
     std::vector<Outgoing> startNewGame(bool swapSeats);
     bool isGameOver() const;
     void resetGame();
 
     std::string roomId_;
-    std::array<std::optional<Seat>, 2> seats_;
+    std::string gameName_;
+    std::unique_ptr<Game> game_;
+    std::vector<std::optional<Seat>> seats_;
     std::vector<ConnectionId> spectators_;
-    TicTacToe game_;
-    std::array<bool, 2> rematchRequested_ = {false, false};
-    std::array<bool, 2> swapRequested_ = {false, false};
+    std::vector<bool> rematchRequested_;
+    std::vector<bool> swapRequested_;
 };

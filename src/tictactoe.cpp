@@ -37,3 +37,6 @@ bool TicTacToe::apply(int player, const Move& move) {
     playerToMove_ = 1 - playerToMove_;  // מחליף בין 0 ל-1
     return true;
 }
+nlohmann::json TicTacToe::viewFor(int) const {
+    return nlohmann::json{{"board", board_}};
+}

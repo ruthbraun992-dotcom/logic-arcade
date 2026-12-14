@@ -1,14 +1,17 @@
 #pragma once
-#include <array>
 #include <optional>
 #include <string>
+#include <vector>
+#include <nlohmann/json.hpp>
 #include "game.hpp"
 
 struct JoinRequest {
     std::string displayName;
 };
 
-struct CreateRoomRequest {};
+struct CreateRoomRequest {
+    std::string gameName;
+};
 
 struct JoinRoomRequest {
     std::string roomId;
@@ -73,21 +76,28 @@ struct ClientMessage {
     std::optional<LeaveRoomRequest> leaveRoom;
 };
 
+struct RoomStateView {
+    std::string gameName;
+    int playerToMove = 0;
+    Result result;
+    std::vector<std::string> playerNames;
+    std::vector<bool> playersConnected;
+    int spectatorCount = 0;
+    std::vector<bool> rematchRequested;
+    std::vector<bool> swapRequested;
+    nlohmann::json gameView;
+};
+
 std::optional<ClientMessage> parseClientMessage(const std::string& text);
 
-std::string makeJoinedMessage(int playerNumber, const std::string& roomId = "");
+std::string makeJoinedMessage(int playerNumber, const std::string& roomId = "", const std::string& gameName = "");
 std::string makeSeatElsewhereMessage(const std::string& roomId);
 std::string makeMovedElsewhereMessage();
-std::string makeSpectatingMessage(const std::string& roomId);
+std::string makeSpectatingMessage(const std::string& roomId, const std::string& gameName = "");
 std::string makeRoomClosedMessage();
 std::string makeLeftRoomMessage();
 std::string makeRoomCreatedMessage(const std::string& roomId);
 std::string makeLoggedInMessage(const std::string& username, const std::string& sessionToken);
 std::string makeLoggedOutMessage();
 std::string makeErrorMessage(const std::string& reason);
-std::string makeStateMessage(const std::array<int, 9>& board, int playerToMove, const Result& result,
-                             const std::array<std::string, 2>& playerNames = {},
-                             const std::array<bool, 2>& playersConnected = {true, true},
-                             int spectatorCount = 0,
-                             const std::array<bool, 2>& rematchRequested = {false, false},
-                             const std::array<bool, 2>& swapRequested = {false, false});
+std::string makeStateMessage(const RoomStateView& view);

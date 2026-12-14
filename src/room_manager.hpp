@@ -17,7 +17,7 @@ public:
     bool isLoggedIn(ConnectionId connection) const;
 
 private:
-    std::vector<Outgoing> handleCreateRoom(ConnectionId sender);
+    std::vector<Outgoing> handleCreateRoom(ConnectionId sender, const CreateRoomRequest& request);
     std::vector<Outgoing> handleJoinRoom(ConnectionId sender, const JoinRoomRequest& request);
     std::vector<Outgoing> handleWatchRoom(ConnectionId sender, const WatchRoomRequest& request);
     std::vector<Outgoing> handlePlay(ConnectionId sender);

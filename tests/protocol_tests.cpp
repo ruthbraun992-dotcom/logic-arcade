@@ -16,7 +16,7 @@ TEST_CASE("join with empty or too long name is rejected") {
 }
 
 TEST_CASE("valid move message is parsed into a one-value move") {
-    auto message = parseClientMessage(R"({"type":"move","cell":4})");
+    auto message = parseClientMessage(R"({"type":"move","values":[4]})");
     REQUIRE(message.has_value());
     REQUIRE(message->move.has_value());
     REQUIRE(message->move->move.values == std::vector<int>{4});
@@ -25,19 +25,26 @@ TEST_CASE("valid move message is parsed into a one-value move") {
 TEST_CASE("broken or unknown messages are rejected") {
     REQUIRE_FALSE(parseClientMessage("not json").has_value());
     REQUIRE_FALSE(parseClientMessage(R"({"cell":4})").has_value());
-    REQUIRE_FALSE(parseClientMessage(R"({"type":"move","cell":"four"})").has_value());
+    REQUIRE_FALSE(parseClientMessage(R"({"type":"move","cell":4})").has_value());
+    REQUIRE_FALSE(parseClientMessage(R"({"type":"move","values":["four"]})").has_value());
+    REQUIRE_FALSE(parseClientMessage(R"({"type":"move","values":[]})").has_value());
+    REQUIRE_FALSE(parseClientMessage(R"({"type":"move","values":4})").has_value());
     REQUIRE_FALSE(parseClientMessage(R"({"type":"dance"})").has_value());
 }
 
-TEST_CASE("state message contains board, turn and status") {
-    std::array<int, 9> board;
-    board.fill(-1);
-    board[4] = 0;
-    auto parsed = nlohmann::json::parse(makeStateMessage(board, 1, Result{}));
+TEST_CASE("state message contains the game, the game view, turn and status") {
+    RoomStateView view;
+    view.gameName = "tictactoe";
+    view.playerToMove = 1;
+    view.result = Result{Status::Won, 0};
+    view.gameView = nlohmann::json{{"board", {-1, -1, -1, -1, 0, -1, -1, -1, -1}}};
+    auto parsed = nlohmann::json::parse(makeStateMessage(view));
     REQUIRE(parsed["type"] == "state");
-    REQUIRE(parsed["board"][4] == 0);
-    REQUIRE(parsed["playerToMove"] == 1);
-    REQUIRE(parsed["status"] == "inProgress");
+    CHECK(parsed["game"] == "tictactoe");
+    CHECK(parsed["view"]["board"][4] == 0);
+    CHECK(parsed["playerToMove"] == 1);
+    CHECK(parsed["status"] == "won");
+    CHECK(parsed["winner"] == 0);
 }
 TEST_CASE("register and login messages are parsed with all their fields") {
     auto registration = parseClientMessage(
@@ -60,10 +67,12 @@ TEST_CASE("register and login with missing or non-string fields are rejected") {
     REQUIRE_FALSE(parseClientMessage(R"({"type":"login","username":"Dana","password":5})").has_value());
 }
 
-TEST_CASE("create_room needs no name and join_room needs a room id") {
-    auto create = parseClientMessage(R"({"type":"create_room"})");
+TEST_CASE("create_room needs a game and join_room needs a room id") {
+    auto create = parseClientMessage(R"({"type":"create_room","game":"tictactoe"})");
     REQUIRE(create.has_value());
-    CHECK(create->createRoom.has_value());
+    REQUIRE(create->createRoom.has_value());
+    CHECK(create->createRoom->gameName == "tictactoe");
+    CHECK_FALSE(parseClientMessage(R"({"type":"create_room"})").has_value());
 
     auto join = parseClientMessage(R"({"type":"join_room","roomId":"abc"})");
     REQUIRE(join.has_value());
@@ -110,9 +119,9 @@ TEST_CASE("spectating, room_closed and the spectator count in the state") {
     CHECK(spectating["roomId"] == "abc");
     CHECK(nlohmann::json::parse(makeRoomClosedMessage())["type"] == "room_closed");
 
-    std::array<int, 9> board;
-    board.fill(-1);
-    auto state = nlohmann::json::parse(makeStateMessage(board, 0, Result{}, {}, {true, true}, 3));
+    RoomStateView view;
+    view.spectatorCount = 3;
+    auto state = nlohmann::json::parse(makeStateMessage(view));
     CHECK(state["spectatorCount"] == 3);
 }
 TEST_CASE("rematch, swap, their declines and leave_room need no fields") {
@@ -124,12 +133,19 @@ TEST_CASE("rematch, swap, their declines and leave_room need no fields") {
 }
 
 TEST_CASE("the state carries the pending requests and left_room has its type") {
-    std::array<int, 9> board;
-    board.fill(-1);
-    auto state = nlohmann::json::parse(
-        makeStateMessage(board, 0, Result{}, {}, {true, true}, 0, {true, false}, {false, true}));
+    RoomStateView view;
+    view.rematchRequested = {true, false};
+    view.swapRequested = {false, true};
+    auto state = nlohmann::json::parse(makeStateMessage(view));
     CHECK(state["rematchRequested"][0] == true);
     CHECK(state["rematchRequested"][1] == false);
     CHECK(state["swapRequested"][1] == true);
     CHECK(nlohmann::json::parse(makeLeftRoomMessage())["type"] == "left_room");
+}
+
+TEST_CASE("joined and spectating carry the game name") {
+    auto joined = nlohmann::json::parse(makeJoinedMessage(1, "abc", "tictactoe"));
+    CHECK(joined["playerNumber"] == 1);
+    CHECK(joined["game"] == "tictactoe");
+    CHECK(nlohmann::json::parse(makeSpectatingMessage("abc", "tictactoe"))["game"] == "tictactoe");
 }

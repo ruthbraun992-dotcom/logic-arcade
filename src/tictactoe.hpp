@@ -13,6 +13,7 @@ public:
     bool isLegal(int player, const Move& move) const override;
     bool apply(int player, const Move& move) override;
     Result result() const override;
+    nlohmann::json viewFor(int viewer) const override;
 
     int cellOwner(int cellIndex) const { return board_[cellIndex]; }
 

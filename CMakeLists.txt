@@ -17,7 +17,7 @@ add_library(argon2_lib STATIC
     third_party/argon2/src/blake2/blake2b.c)
 target_include_directories(argon2_lib PUBLIC third_party/argon2/include PRIVATE third_party/argon2/src)
 
-add_library(games_core STATIC src/tictactoe.cpp src/protocol.cpp src/room.cpp src/room_manager.cpp src/user_store.cpp src/password_hasher.cpp src/account_service.cpp)
+add_library(games_core STATIC src/tictactoe.cpp src/game_catalog.cpp src/protocol.cpp src/room.cpp src/room_manager.cpp src/user_store.cpp src/password_hasher.cpp src/account_service.cpp)
 target_include_directories(games_core PUBLIC src)
 target_link_libraries(games_core PUBLIC sqlite3_lib argon2_lib)
 target_link_libraries(server PRIVATE games_core)
