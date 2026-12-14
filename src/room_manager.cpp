@@ -170,6 +170,42 @@ std::vector<Outgoing> RoomManager::handleMove(ConnectionId sender, const MoveReq
     return rooms_.at(found->second).handleMove(sender, request);
 }
 
+std::vector<Outgoing> RoomManager::handleRoomRequest(ConnectionId sender,
+                                                     std::vector<Outgoing> (Room::*request)(ConnectionId)) {
+    auto found = roomIdByConnection_.find(sender);
+    if (found == roomIdByConnection_.end()) return {errorTo(sender, "create or join a room first")};
+    Room& room = rooms_.at(found->second);
+    return (room.*request)(sender);
+}
+
+void RoomManager::closeRoomForSpectators(const Room& room, std::vector<Outgoing>& outgoing) {
+    for (ConnectionId spectator : room.spectators()) {
+        outgoing.push_back({spectator, makeRoomClosedMessage()});
+        roomIdByConnection_.erase(spectator);
+    }
+}
+
+std::vector<Outgoing> RoomManager::handleLeaveRoom(ConnectionId sender) {
+    auto found = roomIdByConnection_.find(sender);
+    if (found == roomIdByConnection_.end()) return {errorTo(sender, "create or join a room first")};
+    if (isSpectating(sender)) {
+        std::vector<Outgoing> outgoing{{sender, makeLeftRoomMessage()}};
+        append(outgoing, leaveSpectating(sender));
+        return outgoing;
+    }
+
+    const std::string roomId = found->second;
+    roomIdByConnection_.erase(found);
+    Room& room = rooms_.at(roomId);
+    std::vector<Outgoing> outgoing{{sender, makeLeftRoomMessage()}};
+    append(outgoing, room.leaveSeat(sender));
+    if (room.isEmpty()) {
+        closeRoomForSpectators(room, outgoing);
+        rooms_.erase(roomId);
+    }
+    return outgoing;
+}
+
 std::vector<Outgoing> RoomManager::handleMessage(ConnectionId sender, const std::string& text) {
     std::optional<ClientMessage> message = parseClientMessage(text);
     if (!message) return {errorTo(sender, "invalid message")};
@@ -179,6 +215,11 @@ std::vector<Outgoing> RoomManager::handleMessage(ConnectionId sender, const std:
     if (message->play) return handlePlay(sender);
     if (message->takeOverSeat) return handleTakeOverSeat(sender);
     if (message->move) return handleMove(sender, *message->move);
+    if (message->rematch) return handleRoomRequest(sender, &Room::requestRematch);
+    if (message->swap) return handleRoomRequest(sender, &Room::requestSwap);
+    if (message->declineRematch) return handleRoomRequest(sender, &Room::declineRematch);
+    if (message->declineSwap) return handleRoomRequest(sender, &Room::declineSwap);
+    if (message->leaveRoom) return handleLeaveRoom(sender);
     return {errorTo(sender, "create or join a room first")};
 }
 
@@ -196,10 +237,7 @@ std::vector<Outgoing> RoomManager::sweepExpiredSeats(TimePoint now) {
     for (auto roomEntry = rooms_.begin(); roomEntry != rooms_.end();) {
         append(outgoing, roomEntry->second.releaseExpiredSeats(now));
         if (roomEntry->second.isEmpty()) {
-            for (ConnectionId spectator : roomEntry->second.spectators()) {
-                outgoing.push_back({spectator, makeRoomClosedMessage()});
-                roomIdByConnection_.erase(spectator);
-            }
+            closeRoomForSpectators(roomEntry->second, outgoing);
             roomEntry = rooms_.erase(roomEntry);
         } else {
             ++roomEntry;

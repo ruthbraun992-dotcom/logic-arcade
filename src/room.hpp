@@ -33,6 +33,11 @@ public:
     std::vector<Outgoing> addSpectator(ConnectionId sender);
     std::vector<Outgoing> removeSpectator(ConnectionId connection);
     std::vector<Outgoing> seatSpectator(ConnectionId sender, const std::string& accountName);
+    std::vector<Outgoing> requestRematch(ConnectionId sender);
+    std::vector<Outgoing> requestSwap(ConnectionId sender);
+    std::vector<Outgoing> declineRematch(ConnectionId sender);
+    std::vector<Outgoing> declineSwap(ConnectionId sender);
+    std::vector<Outgoing> leaveSeat(ConnectionId connection);
     bool hasSeatFor(const std::string& accountName) const;
     std::optional<ConnectionId> connectionOfAccount(const std::string& accountName) const;
     bool hasSpectator(ConnectionId connection) const;
@@ -53,9 +58,16 @@ private:
     bool bothPlayersConnected() const;
     std::vector<Outgoing> stateForEveryone() const;
     std::vector<Outgoing> joinedAndState(ConnectionId sender, int seatNumber) const;
+    std::optional<Outgoing> rejectRequest(ConnectionId sender) const;
+    std::vector<Outgoing> declineRequest(ConnectionId sender, std::array<bool, 2>& requested);
+    std::vector<Outgoing> startNewGame(bool swapSeats);
+    bool isGameOver() const;
+    void resetGame();
 
     std::string roomId_;
     std::array<std::optional<Seat>, 2> seats_;
     std::vector<ConnectionId> spectators_;
     TicTacToe game_;
+    std::array<bool, 2> rematchRequested_ = {false, false};
+    std::array<bool, 2> swapRequested_ = {false, false};
 };

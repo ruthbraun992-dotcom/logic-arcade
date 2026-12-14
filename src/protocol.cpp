@@ -66,6 +66,31 @@ std::optional<ClientMessage> parseClientMessage(const std::string& text) {
         message.play = PlayRequest{};
         return message;
     }
+
+    if (type == "rematch") {
+        message.rematch = RematchRequest{};
+        return message;
+    }
+
+    if (type == "swap") {
+        message.swap = SwapRequest{};
+        return message;
+    }
+
+    if (type == "decline_rematch") {
+        message.declineRematch = DeclineRematchRequest{};
+        return message;
+    }
+
+    if (type == "decline_swap") {
+        message.declineSwap = DeclineSwapRequest{};
+        return message;
+    }
+
+    if (type == "leave_room") {
+        message.leaveRoom = LeaveRoomRequest{};
+        return message;
+    }
         if (type == "register") {
         std::optional<std::string> username = readString(parsed, "username");
         std::optional<std::string> password = readString(parsed, "password");
@@ -128,6 +153,10 @@ std::string makeRoomClosedMessage() {
     return json{{"type", "room_closed"}}.dump();
 }
 
+std::string makeLeftRoomMessage() {
+    return json{{"type", "left_room"}}.dump();
+}
+
 std::string makeRoomCreatedMessage(const std::string& roomId) {
     return json{{"type", "room_created"}, {"roomId", roomId}}.dump();
 }
@@ -139,7 +168,9 @@ std::string makeErrorMessage(const std::string& reason) {
 std::string makeStateMessage(const std::array<int, 9>& board, int playerToMove, const Result& result,
                              const std::array<std::string, 2>& playerNames,
                              const std::array<bool, 2>& playersConnected,
-                             int spectatorCount) {
+                             int spectatorCount,
+                             const std::array<bool, 2>& rematchRequested,
+                             const std::array<bool, 2>& swapRequested) {
     std::string status = "inProgress";
     if (result.status == Status::Won) status = "won";
     if (result.status == Status::Draw) status = "draw";
@@ -151,7 +182,9 @@ std::string makeStateMessage(const std::array<int, 9>& board, int playerToMove, 
         {"winner", result.winner},
         {"playerNames", playerNames},
         {"playersConnected", playersConnected},
-        {"spectatorCount", spectatorCount}
+        {"spectatorCount", spectatorCount},
+        {"rematchRequested", rematchRequested},
+        {"swapRequested", swapRequested}
       }.dump();
 }
 

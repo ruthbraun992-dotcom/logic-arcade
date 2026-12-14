@@ -224,3 +224,152 @@ TEST_CASE("a spectator takes a free seat only when one exists") {
     CHECK_FALSE(room.hasSpectator(kGrandma));
     CHECK(room.spectators().empty());
 }
+namespace {
+void seatDadAndMom(Room& room) {
+    room.handleMessage(kDad, joinText("Dad"));
+    room.handleMessage(kMom, joinText("Mom"));
+}
+
+void playUntilDadWins(Room& room) {
+    for (int cellIndex : {0, 3, 1, 4, 2}) {
+        ConnectionId mover = (cellIndex == 3 || cellIndex == 4) ? kMom : kDad;
+        room.handleMessage(mover, moveText(cellIndex));
+    }
+}
+}
+
+TEST_CASE("a rematch cannot be requested while the game is still running") {
+    Room room;
+    seatDadAndMom(room);
+    room.handleMessage(kDad, moveText(4));
+    auto outgoing = room.requestRematch(kDad);
+    REQUIRE(outgoing.size() == 1);
+    CHECK(messagesTo(outgoing, kDad)[0]["reason"] == "game is not over");
+}
+
+TEST_CASE("a rematch starts only when both players ask and the starting player alternates") {
+    Room room;
+    seatDadAndMom(room);
+    playUntilDadWins(room);
+
+    auto firstRequest = room.requestRematch(kDad);
+    auto stateToMom = messagesTo(firstRequest, kMom);
+    REQUIRE(stateToMom.size() == 1);
+    CHECK(stateToMom[0]["rematchRequested"][0] == true);
+    CHECK(stateToMom[0]["rematchRequested"][1] == false);
+    CHECK(stateToMom[0]["status"] == "won");
+
+    auto secondRequest = room.requestRematch(kMom);
+    auto toDad = messagesTo(secondRequest, kDad);
+    auto toMom = messagesTo(secondRequest, kMom);
+    REQUIRE(toDad.size() == 2);
+    REQUIRE(toMom.size() == 2);
+    CHECK(toDad[0]["type"] == "joined");
+    CHECK(toDad[0]["playerNumber"] == 1);
+    CHECK(toMom[0]["playerNumber"] == 0);
+    CHECK(toMom[1]["board"][0] == -1);
+    CHECK(toMom[1]["status"] == "inProgress");
+    CHECK(toMom[1]["playerNames"][0] == "Mom");
+    CHECK(toMom[1]["rematchRequested"][0] == false);
+
+    CHECK(messagesTo(room.handleMessage(kDad, moveText(0)), kDad)[0]["reason"] == "illegal move");
+    CHECK(room.handleMessage(kMom, moveText(0)).size() == 2);
+}
+
+TEST_CASE("declining a rematch clears the request") {
+    Room room;
+    seatDadAndMom(room);
+    playUntilDadWins(room);
+    room.requestRematch(kDad);
+
+    auto outgoing = room.declineRematch(kMom);
+    CHECK(messagesTo(outgoing, kDad)[0]["rematchRequested"][0] == false);
+    CHECK(room.declineRematch(kMom).empty());
+
+    auto afterDecline = room.requestRematch(kMom);
+    CHECK(messagesTo(afterDecline, kDad)[0]["type"] == "state");
+}
+
+TEST_CASE("a swap in the middle of a game restarts it with the seats swapped") {
+    Room room;
+    seatDadAndMom(room);
+    room.handleMessage(kDad, moveText(4));
+
+    auto firstRequest = room.requestSwap(kDad);
+    CHECK(messagesTo(firstRequest, kMom)[0]["swapRequested"][0] == true);
+    CHECK(messagesTo(firstRequest, kMom)[0]["board"][4] == 0);
+
+    auto secondRequest = room.requestSwap(kMom);
+    auto toMom = messagesTo(secondRequest, kMom);
+    REQUIRE(toMom.size() == 2);
+    CHECK(toMom[0]["playerNumber"] == 0);
+    CHECK(toMom[1]["board"][4] == -1);
+    CHECK(toMom[1]["swapRequested"][0] == false);
+}
+
+TEST_CASE("a swap after the game keeps the same player starting the next game") {
+    Room room;
+    seatDadAndMom(room);
+    playUntilDadWins(room);
+    room.requestRematch(kMom);
+    room.requestSwap(kDad);
+
+    auto outgoing = room.requestSwap(kMom);
+    auto toDad = messagesTo(outgoing, kDad);
+    REQUIRE(toDad.size() == 2);
+    CHECK(toDad[0]["playerNumber"] == 0);
+    CHECK(toDad[1]["status"] == "inProgress");
+    CHECK(toDad[1]["rematchRequested"][1] == false);
+}
+
+TEST_CASE("only seated players with an opponent can ask for a rematch or a swap") {
+    Room room;
+    room.handleMessage(kDad, joinText("Dad"));
+    CHECK(messagesTo(room.requestSwap(kDad), kDad)[0]["reason"] == "waiting for an opponent");
+
+    room.handleMessage(kMom, joinText("Mom"));
+    room.addSpectator(kGrandma);
+    CHECK(messagesTo(room.requestSwap(kGrandma), kGrandma)[0]["reason"] == "only players can do that");
+    CHECK(messagesTo(room.requestRematch(kGrandma), kGrandma)[0]["reason"] == "only players can do that");
+    CHECK(messagesTo(room.declineSwap(kGrandma), kGrandma)[0]["reason"] == "only players can do that");
+}
+
+TEST_CASE("a rematch request waits for a disconnected opponent and is shown when they return") {
+    Room room;
+    seatDadAndMom(room);
+    playUntilDadWins(room);
+    room.handleDisconnect(kMom);
+    room.requestRematch(kDad);
+
+    auto outgoing = room.reconnectAccount(kThirdVisitor, "Mom");
+    CHECK(messagesTo(outgoing, kThirdVisitor)[1]["rematchRequested"][0] == true);
+}
+
+TEST_CASE("a released seat clears the pending requests") {
+    Room room;
+    seatDadAndMom(room);
+    playUntilDadWins(room);
+    room.requestRematch(kDad);
+    const TimePoint disconnectTime = Clock::now();
+    room.handleDisconnect(kMom, disconnectTime);
+
+    auto outgoing = room.releaseExpiredSeats(disconnectTime + kSeatHoldDuration);
+    auto stateToDad = messagesTo(outgoing, kDad)[0];
+    CHECK(stateToDad["rematchRequested"][0] == false);
+    CHECK(stateToDad["playerNames"][1] == "");
+    CHECK(stateToDad["status"] == "inProgress");
+}
+
+TEST_CASE("leaving a seat frees it and resets the game") {
+    Room room;
+    seatDadAndMom(room);
+    room.handleMessage(kDad, moveText(4));
+
+    auto outgoing = room.leaveSeat(kMom);
+    auto stateToDad = messagesTo(outgoing, kDad);
+    REQUIRE(stateToDad.size() == 1);
+    CHECK(stateToDad[0]["playerNames"][1] == "");
+    CHECK(stateToDad[0]["board"][4] == -1);
+    CHECK_FALSE(room.hasSeatFor("Mom"));
+    CHECK(room.leaveSeat(kMom).empty());
+}

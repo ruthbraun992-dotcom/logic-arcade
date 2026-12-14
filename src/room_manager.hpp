@@ -23,6 +23,10 @@ private:
     std::vector<Outgoing> handlePlay(ConnectionId sender);
     std::vector<Outgoing> handleTakeOverSeat(ConnectionId sender);
     std::vector<Outgoing> handleMove(ConnectionId sender, const MoveRequest& request);
+    std::vector<Outgoing> handleRoomRequest(ConnectionId sender,
+                                            std::vector<Outgoing> (Room::*request)(ConnectionId));
+    std::vector<Outgoing> handleLeaveRoom(ConnectionId sender);
+    void closeRoomForSpectators(const Room& room, std::vector<Outgoing>& outgoing);
     std::vector<Outgoing> returnToSeat(ConnectionId sender, const std::string& accountName,
                                        const std::string& roomId);
     std::vector<Outgoing> watchRoom(ConnectionId sender, const std::string& roomId);

@@ -474,3 +474,68 @@ TEST_CASE("spectators are told the room closed when both seats expire") {
     CHECK(manager.handleDisconnect(3).empty());
     CHECK(reasonOf(manager.handleMessage(3, watchRoomText(roomId))[0]) == "room not found");
 }
+namespace {
+std::string leaveRoomText() {
+    return json{{"type", "leave_room"}}.dump();
+}
+}
+
+TEST_CASE("a player who leaves frees the seat and can create a new room") {
+    RoomManager manager;
+    std::string roomId = roomIdFrom(createRoom(manager, 1, "Dana"));
+    joinRoom(manager, 2, roomId, "Ron");
+
+    std::vector<Outgoing> outgoing = manager.handleMessage(2, leaveRoomText());
+    REQUIRE(outgoing.size() == 2);
+    CHECK(outgoing[0].target == 2);
+    CHECK(typeOf(outgoing[0]) == "left_room");
+    CHECK(outgoing[1].target == 1);
+    CHECK(json::parse(outgoing[1].text)["playerNames"][1] == "");
+
+    CHECK(typeOf(manager.handleMessage(2, createRoomText())[0]) == "room_created");
+    CHECK(reasonOf(manager.handleMessage(1, moveText(0))[0]) == "waiting for an opponent");
+}
+
+TEST_CASE("the last player leaving closes the room for its spectators") {
+    RoomManager manager;
+    std::string roomId = roomIdFrom(createRoom(manager, 1, "Dana"));
+    manager.handleMessage(3, watchRoomText(roomId));
+
+    std::vector<Outgoing> outgoing = manager.handleMessage(1, leaveRoomText());
+    REQUIRE(outgoing.size() == 3);
+    CHECK(typeOf(outgoing[0]) == "left_room");
+    CHECK(outgoing[2].target == 3);
+    CHECK(typeOf(outgoing[2]) == "room_closed");
+    CHECK(reasonOf(manager.handleMessage(4, watchRoomText(roomId))[0]) == "room not found");
+}
+
+TEST_CASE("a spectator can leave and leaving without a room is rejected") {
+    RoomManager manager;
+    std::string roomId = roomIdFrom(createRoom(manager, 1, "Dana"));
+    manager.handleMessage(3, watchRoomText(roomId));
+
+    std::vector<Outgoing> outgoing = manager.handleMessage(3, leaveRoomText());
+    REQUIRE(outgoing.size() == 2);
+    CHECK(typeOf(outgoing[0]) == "left_room");
+    CHECK(json::parse(outgoing[1].text)["spectatorCount"] == 0);
+
+    CHECK(reasonOf(manager.handleMessage(3, leaveRoomText())[0]) == "create or join a room first");
+}
+
+TEST_CASE("rematch and swap reach the room of the sender") {
+    RoomManager manager;
+    std::string roomId = roomIdFrom(createRoom(manager, 1, "Dana"));
+    joinRoom(manager, 2, roomId, "Ron");
+    CHECK(reasonOf(manager.handleMessage(9, json{{"type", "rematch"}}.dump())[0]) ==
+          "create or join a room first");
+    CHECK(reasonOf(manager.handleMessage(1, json{{"type", "rematch"}}.dump())[0]) == "game is not over");
+
+    manager.handleMessage(1, json{{"type", "swap"}}.dump());
+    std::vector<Outgoing> swapped = manager.handleMessage(2, json{{"type", "swap"}}.dump());
+    REQUIRE(swapped.size() == 4);
+    CHECK(swapped[0].target == 2);
+    CHECK(json::parse(swapped[0].text)["playerNumber"] == 0);
+    CHECK(swapped[1].target == 1);
+    CHECK(json::parse(swapped[1].text)["playerNumber"] == 1);
+    CHECK(manager.handleMessage(2, moveText(0)).size() == 2);
+}

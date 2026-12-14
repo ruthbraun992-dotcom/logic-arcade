@@ -115,3 +115,21 @@ TEST_CASE("spectating, room_closed and the spectator count in the state") {
     auto state = nlohmann::json::parse(makeStateMessage(board, 0, Result{}, {}, {true, true}, 3));
     CHECK(state["spectatorCount"] == 3);
 }
+TEST_CASE("rematch, swap, their declines and leave_room need no fields") {
+    CHECK(parseClientMessage(R"({"type":"rematch"})")->rematch.has_value());
+    CHECK(parseClientMessage(R"({"type":"swap"})")->swap.has_value());
+    CHECK(parseClientMessage(R"({"type":"decline_rematch"})")->declineRematch.has_value());
+    CHECK(parseClientMessage(R"({"type":"decline_swap"})")->declineSwap.has_value());
+    CHECK(parseClientMessage(R"({"type":"leave_room"})")->leaveRoom.has_value());
+}
+
+TEST_CASE("the state carries the pending requests and left_room has its type") {
+    std::array<int, 9> board;
+    board.fill(-1);
+    auto state = nlohmann::json::parse(
+        makeStateMessage(board, 0, Result{}, {}, {true, true}, 0, {true, false}, {false, true}));
+    CHECK(state["rematchRequested"][0] == true);
+    CHECK(state["rematchRequested"][1] == false);
+    CHECK(state["swapRequested"][1] == true);
+    CHECK(nlohmann::json::parse(makeLeftRoomMessage())["type"] == "left_room");
+}

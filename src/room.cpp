@@ -73,7 +73,8 @@ std::vector<Outgoing> Room::stateForEveryone() const {
     }
 
     const std::string stateText = makeStateMessage(board, game_.currentPlayer(), game_.result(), playerNames,
-                                                   playersConnected, static_cast<int>(spectators_.size()));
+                                                   playersConnected, static_cast<int>(spectators_.size()),
+                                                   rematchRequested_, swapRequested_);
 
     std::vector<Outgoing> outgoing;
     for (const auto& seat : seats_) {
@@ -177,6 +178,74 @@ std::vector<Outgoing> Room::releaseExpiredSeats(TimePoint now) {
         }
     }
     if (!anySeatReleased) return {};
+    resetGame();
+    return stateForEveryone();
+}
+
+bool Room::isGameOver() const {
+    return game_.result().status != Status::InProgress;
+}
+
+void Room::resetGame() {
     game_ = TicTacToe();
+    rematchRequested_ = {false, false};
+    swapRequested_ = {false, false};
+}
+
+std::optional<Outgoing> Room::rejectRequest(ConnectionId sender) const {
+    if (!seatOf(sender)) return errorTo(sender, "only players can do that");
+    if (!bothSeatsTaken()) return errorTo(sender, "waiting for an opponent");
+    return std::nullopt;
+}
+
+std::vector<Outgoing> Room::startNewGame(bool swapSeats) {
+    if (swapSeats) std::swap(seats_[0], seats_[1]);
+    resetGame();
+    std::vector<Outgoing> outgoing;
+    for (int seatNumber = 0; seatNumber < 2; ++seatNumber) {
+        if (seats_[seatNumber] && seats_[seatNumber]->connected) {
+            outgoing.push_back({seats_[seatNumber]->connection, makeJoinedMessage(seatNumber, roomId_)});
+        }
+    }
+    std::vector<Outgoing> stateMessages = stateForEveryone();
+    outgoing.insert(outgoing.end(), stateMessages.begin(), stateMessages.end());
+    return outgoing;
+}
+
+std::vector<Outgoing> Room::requestRematch(ConnectionId sender) {
+    if (std::optional<Outgoing> rejection = rejectRequest(sender)) return {*rejection};
+    if (!isGameOver()) return {errorTo(sender, "game is not over")};
+    rematchRequested_[*seatOf(sender)] = true;
+    if (rematchRequested_[0] && rematchRequested_[1]) return startNewGame(true);
+    return stateForEveryone();
+}
+
+std::vector<Outgoing> Room::requestSwap(ConnectionId sender) {
+    if (std::optional<Outgoing> rejection = rejectRequest(sender)) return {*rejection};
+    swapRequested_[*seatOf(sender)] = true;
+    if (swapRequested_[0] && swapRequested_[1]) return startNewGame(!isGameOver());
+    return stateForEveryone();
+}
+
+std::vector<Outgoing> Room::declineRequest(ConnectionId sender, std::array<bool, 2>& requested) {
+    if (!seatOf(sender)) return {errorTo(sender, "only players can do that")};
+    if (!requested[0] && !requested[1]) return {};
+    requested = {false, false};
+    return stateForEveryone();
+}
+
+std::vector<Outgoing> Room::declineRematch(ConnectionId sender) {
+    return declineRequest(sender, rematchRequested_);
+}
+
+std::vector<Outgoing> Room::declineSwap(ConnectionId sender) {
+    return declineRequest(sender, swapRequested_);
+}
+
+std::vector<Outgoing> Room::leaveSeat(ConnectionId connection) {
+    std::optional<int> seatNumber = seatOf(connection);
+    if (!seatNumber) return {};
+    seats_[*seatNumber].reset();
+    resetGame();
     return stateForEveryone();
 }
