@@ -17,7 +17,10 @@ std::optional<std::string> readDisplayName(const json& parsed) {
     }
     return displayName;
 }
-
+std::optional<std::string> readString(const json& parsed, const char* key) {
+    if (!parsed.contains(key) || !parsed[key].is_string()) return std::nullopt;
+    return parsed[key].get<std::string>();
+}
 }
 
 std::optional<ClientMessage> parseClientMessage(const std::string& text) {
@@ -29,24 +32,21 @@ std::optional<ClientMessage> parseClientMessage(const std::string& text) {
     ClientMessage message;
     const std::string type = parsed["type"];
 
-        if (type == "join" || type == "create_room") {
+    if (type == "join") {
         std::optional<std::string> displayName = readDisplayName(parsed);
         if (!displayName) return std::nullopt;
-        if (type == "join") {
-            message.join = JoinRequest{*displayName};
-        } else {
-            message.createRoom = JoinRequest{*displayName};
-        }
+        message.join = JoinRequest{*displayName};
         return message;
     }
 
+    if (type == "create_room") {
+        message.createRoom = CreateRoomRequest{};
+        return message;
+    }
     if (type == "join_room") {
-        std::optional<std::string> displayName = readDisplayName(parsed);
-        if (!displayName) return std::nullopt;
-        if (!parsed.contains("roomId") || !parsed["roomId"].is_string()) {
-            return std::nullopt;
-        }
-        message.joinRoom = JoinRoomRequest{parsed["roomId"].get<std::string>(), *displayName};
+        std::optional<std::string> roomId = readString(parsed, "roomId");
+        if (!roomId) return std::nullopt;
+        message.joinRoom = JoinRoomRequest{*roomId};
         return message;
     }
 
@@ -55,6 +55,23 @@ std::optional<ClientMessage> parseClientMessage(const std::string& text) {
         if (!parsed.contains("token") || !parsed["token"].is_string()) return std::nullopt;
         message.rejoinRoom = RejoinRoomRequest{parsed["roomId"].get<std::string>(),
                                                parsed["token"].get<std::string>()};
+        return message;
+    }
+
+        if (type == "register") {
+        std::optional<std::string> username = readString(parsed, "username");
+        std::optional<std::string> password = readString(parsed, "password");
+        std::optional<std::string> inviteCode = readString(parsed, "inviteCode");
+        if (!username || !password || !inviteCode) return std::nullopt;
+        message.registerAccount = RegisterRequest{*username, *password, *inviteCode};
+        return message;
+    }
+
+    if (type == "login") {
+        std::optional<std::string> username = readString(parsed, "username");
+        std::optional<std::string> password = readString(parsed, "password");
+        if (!username || !password) return std::nullopt;
+        message.login = LoginRequest{*username, *password};
         return message;
     }
 
@@ -96,4 +113,8 @@ std::string makeStateMessage(const std::array<int, 9>& board, int playerToMove, 
         {"playerNames", playerNames},
         {"playersConnected", playersConnected}
       }.dump();
+}
+
+std::string makeLoggedInMessage(const std::string& username) {
+    return json{{"type", "logged_in"}, {"username", username}}.dump();
 }

@@ -1,16 +1,27 @@
-#include <catch2/catch_test_macros.hpp>
+﻿#include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 #include "room_manager.hpp"
 
 using nlohmann::json;
 
 namespace {
-std::string createRoomText(const std::string& displayName) {
-    return json{{"type", "create_room"}, {"displayName", displayName}}.dump();
+std::string createRoomText() {
+    return json{{"type", "create_room"}}.dump();
 }
 
-std::string joinRoomText(const std::string& roomId, const std::string& displayName) {
-    return json{{"type", "join_room"}, {"roomId", roomId}, {"displayName", displayName}}.dump();
+std::string joinRoomText(const std::string& roomId) {
+    return json{{"type", "join_room"}, {"roomId", roomId}}.dump();
+}
+
+std::vector<Outgoing> createRoom(RoomManager& manager, ConnectionId connection, const std::string& accountName) {
+    manager.logIn(connection, accountName);
+    return manager.handleMessage(connection, createRoomText());
+}
+
+std::vector<Outgoing> joinRoom(RoomManager& manager, ConnectionId connection, const std::string& roomId,
+                               const std::string& accountName) {
+    manager.logIn(connection, accountName);
+    return manager.handleMessage(connection, joinRoomText(roomId));
 }
 
 std::string moveText(int cell) {
@@ -49,7 +60,7 @@ std::string tokenFrom(const std::vector<Outgoing>& outgoing) {
 
 TEST_CASE("creating a room returns its id, the seat and the state") {
     RoomManager manager;
-    std::vector<Outgoing> outgoing = manager.handleMessage(1, createRoomText("Dana"));
+    std::vector<Outgoing> outgoing = createRoom(manager, 1, "Dana");
 
     REQUIRE(outgoing.size() == 3);
     CHECK(typeOf(outgoing[0]) == "room_created");
@@ -60,16 +71,16 @@ TEST_CASE("creating a room returns its id, the seat and the state") {
 
 TEST_CASE("two created rooms get different ids") {
     RoomManager manager;
-    std::string firstId = roomIdFrom(manager.handleMessage(1, createRoomText("A")));
-    std::string secondId = roomIdFrom(manager.handleMessage(2, createRoomText("B")));
+    std::string firstId = roomIdFrom(createRoom(manager, 1, "A"));
+    std::string secondId = roomIdFrom(createRoom(manager, 2, "B"));
     CHECK(firstId != secondId);
 }
 
 TEST_CASE("joining an existing room gives the second seat and updates both players") {
     RoomManager manager;
-    std::string roomId = roomIdFrom(manager.handleMessage(1, createRoomText("Dana")));
+    std::string roomId = roomIdFrom(createRoom(manager, 1, "Dana"));
 
-    std::vector<Outgoing> outgoing = manager.handleMessage(2, joinRoomText(roomId, "Ron"));
+    std::vector<Outgoing> outgoing = joinRoom(manager, 2, roomId, "Ron");
 
     REQUIRE(outgoing.size() == 3);
     CHECK(outgoing[0].target == 2);
@@ -80,7 +91,7 @@ TEST_CASE("joining an existing room gives the second seat and updates both playe
 
 TEST_CASE("joining a missing room is rejected") {
     RoomManager manager;
-    std::vector<Outgoing> outgoing = manager.handleMessage(1, joinRoomText("nosuchroom", "Dana"));
+    std::vector<Outgoing> outgoing = joinRoom(manager, 1, "nosuchroom", "Dana");
 
     REQUIRE(outgoing.size() == 1);
     CHECK(reasonOf(outgoing[0]) == "room not found");
@@ -88,10 +99,10 @@ TEST_CASE("joining a missing room is rejected") {
 
 TEST_CASE("joining a full room is rejected") {
     RoomManager manager;
-    std::string roomId = roomIdFrom(manager.handleMessage(1, createRoomText("A")));
-    manager.handleMessage(2, joinRoomText(roomId, "B"));
+    std::string roomId = roomIdFrom(createRoom(manager, 1, "A"));
+    joinRoom(manager, 2, roomId, "B");
 
-    std::vector<Outgoing> outgoing = manager.handleMessage(3, joinRoomText(roomId, "C"));
+    std::vector<Outgoing> outgoing = joinRoom(manager, 3, roomId, "C");
 
     REQUIRE(outgoing.size() == 1);
     CHECK(outgoing[0].target == 3);
@@ -100,10 +111,10 @@ TEST_CASE("joining a full room is rejected") {
 
 TEST_CASE("a connection cannot create or join a second room") {
     RoomManager manager;
-    std::string roomId = roomIdFrom(manager.handleMessage(1, createRoomText("A")));
+    std::string roomId = roomIdFrom(createRoom(manager, 1, "A"));
 
-    std::vector<Outgoing> createAgain = manager.handleMessage(1, createRoomText("A"));
-    std::vector<Outgoing> joinOwn = manager.handleMessage(1, joinRoomText(roomId, "A"));
+    std::vector<Outgoing> createAgain = createRoom(manager, 1, "A");
+    std::vector<Outgoing> joinOwn = joinRoom(manager, 1, roomId, "A");
 
     REQUIRE(createAgain.size() == 1);
     CHECK(reasonOf(createAgain[0]) == "already in a room");
@@ -130,10 +141,10 @@ TEST_CASE("the old join message is rejected") {
 
 TEST_CASE("a move in one room does not reach the other room") {
     RoomManager manager;
-    std::string firstRoomId = roomIdFrom(manager.handleMessage(1, createRoomText("A1")));
-    manager.handleMessage(2, joinRoomText(firstRoomId, "A2"));
-    std::string secondRoomId = roomIdFrom(manager.handleMessage(3, createRoomText("B1")));
-    manager.handleMessage(4, joinRoomText(secondRoomId, "B2"));
+    std::string firstRoomId = roomIdFrom(createRoom(manager, 1, "A1"));
+    joinRoom(manager, 2, firstRoomId, "A2");
+    std::string secondRoomId = roomIdFrom(createRoom(manager, 3, "B1"));
+    joinRoom(manager, 4, secondRoomId, "B2");
 
     std::vector<Outgoing> outgoing = manager.handleMessage(1, moveText(0));
 
@@ -152,11 +163,11 @@ TEST_CASE("disconnecting an unknown connection does nothing") {
 TEST_CASE("creating a room above the limit is rejected") {
     RoomManager manager;
     for (std::size_t index = 0; index < kMaxRooms; ++index) {
-        manager.handleMessage(static_cast<ConnectionId>(index + 1), createRoomText("Player"));
+        createRoom(manager, static_cast<ConnectionId>(index + 1), "Player");
     }
     ConnectionId extraConnection = static_cast<ConnectionId>(kMaxRooms + 1);
 
-    std::vector<Outgoing> outgoing = manager.handleMessage(extraConnection, createRoomText("Late"));
+    std::vector<Outgoing> outgoing = createRoom(manager, extraConnection, "Late");
 
     REQUIRE(outgoing.size() == 1);
     CHECK(outgoing[0].target == extraConnection);
@@ -164,27 +175,27 @@ TEST_CASE("creating a room above the limit is rejected") {
 }
 TEST_CASE("a disconnected seat stays reserved until the hold duration passes") {
     RoomManager manager;
-    std::string roomId = roomIdFrom(manager.handleMessage(1, createRoomText("A")));
-    manager.handleMessage(2, joinRoomText(roomId, "B"));
+    std::string roomId = roomIdFrom(createRoom(manager, 1, "A"));
+    joinRoom(manager, 2, roomId, "B");
     const TimePoint disconnectTime = Clock::now();
     manager.handleDisconnect(2, disconnectTime);
 
-    std::vector<Outgoing> whileReserved = manager.handleMessage(3, joinRoomText(roomId, "C"));
+    std::vector<Outgoing> whileReserved = joinRoom(manager, 3, roomId, "C");
     REQUIRE(whileReserved.size() == 1);
     CHECK(reasonOf(whileReserved[0]) == "room is full");
 
     manager.sweepExpiredSeats(disconnectTime + kSeatHoldDuration);
-    std::vector<Outgoing> afterExpiry = manager.handleMessage(3, joinRoomText(roomId, "C"));
+    std::vector<Outgoing> afterExpiry = joinRoom(manager, 3, roomId, "C");
     REQUIRE(afterExpiry.size() == 3);
     CHECK(typeOf(afterExpiry[0]) == "joined");
 }
 
 TEST_CASE("rejoining with the token returns the player to the same seat") {
     RoomManager manager;
-    std::vector<Outgoing> created = manager.handleMessage(1, createRoomText("A"));
+    std::vector<Outgoing> created = createRoom(manager, 1, "A");
     std::string roomId = roomIdFrom(created);
     std::string token = tokenFrom(created);
-    manager.handleMessage(2, joinRoomText(roomId, "B"));
+    joinRoom(manager, 2, roomId, "B");
     manager.handleDisconnect(1);
 
     std::vector<Outgoing> outgoing = manager.handleMessage(5, rejoinRoomText(roomId, token));
@@ -197,14 +208,14 @@ TEST_CASE("rejoining with the token returns the player to the same seat") {
 TEST_CASE("a room slot is freed when its last seat expires") {
     RoomManager manager;
     for (std::size_t index = 0; index < kMaxRooms; ++index) {
-        manager.handleMessage(static_cast<ConnectionId>(index + 1), createRoomText("Player"));
+        createRoom(manager, static_cast<ConnectionId>(index + 1), "Player");
     }
     const TimePoint disconnectTime = Clock::now();
     manager.handleDisconnect(1, disconnectTime);
     manager.sweepExpiredSeats(disconnectTime + kSeatHoldDuration);
     ConnectionId extraConnection = static_cast<ConnectionId>(kMaxRooms + 1);
 
-    std::vector<Outgoing> outgoing = manager.handleMessage(extraConnection, createRoomText("Late"));
+    std::vector<Outgoing> outgoing = createRoom(manager, extraConnection, "Late");
 
     REQUIRE(outgoing.size() == 3);
     CHECK(typeOf(outgoing[0]) == "room_created");
@@ -212,15 +223,42 @@ TEST_CASE("a room slot is freed when its last seat expires") {
 
 TEST_CASE("an empty room is deleted after all its seats expire") {
     RoomManager manager;
-    std::string roomId = roomIdFrom(manager.handleMessage(1, createRoomText("A")));
-    manager.handleMessage(2, joinRoomText(roomId, "B"));
+    std::string roomId = roomIdFrom(createRoom(manager, 1, "A"));
+    joinRoom(manager, 2, roomId, "B");
     const TimePoint disconnectTime = Clock::now();
     manager.handleDisconnect(1, disconnectTime);
     manager.handleDisconnect(2, disconnectTime);
     manager.sweepExpiredSeats(disconnectTime + kSeatHoldDuration);
 
-    std::vector<Outgoing> outgoing = manager.handleMessage(3, joinRoomText(roomId, "C"));
+    std::vector<Outgoing> outgoing = joinRoom(manager, 3, roomId, "C");
 
     REQUIRE(outgoing.size() == 1);
     CHECK(reasonOf(outgoing[0]) == "room not found");
+}
+TEST_CASE("creating or joining a room requires login") {
+    RoomManager manager;
+    std::vector<Outgoing> create = manager.handleMessage(1, createRoomText());
+    REQUIRE(create.size() == 1);
+    CHECK(reasonOf(create[0]) == "log in first");
+
+    std::string roomId = roomIdFrom(createRoom(manager, 2, "Dana"));
+    std::vector<Outgoing> join = manager.handleMessage(3, joinRoomText(roomId));
+    REQUIRE(join.size() == 1);
+    CHECK(reasonOf(join[0]) == "log in first");
+}
+
+TEST_CASE("the account name becomes the display name in the room state") {
+    RoomManager manager;
+    std::vector<Outgoing> outgoing = createRoom(manager, 1, "Dana");
+    REQUIRE(outgoing.size() == 3);
+    CHECK(json::parse(outgoing[2].text)["playerNames"][0] == "Dana");
+}
+
+TEST_CASE("a connection cannot log in twice and a disconnect clears the login") {
+    RoomManager manager;
+    CHECK(manager.logIn(1, "Dana"));
+    CHECK_FALSE(manager.logIn(1, "Ron"));
+    CHECK(manager.isLoggedIn(1));
+    manager.handleDisconnect(1);
+    CHECK_FALSE(manager.isLoggedIn(1));
 }

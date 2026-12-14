@@ -5,8 +5,22 @@
 #include <thread>
 #include <unordered_map>
 #include "room_manager.hpp"
+#include "room_manager.hpp"
+#include <cstdlib>
+#include <iostream>
+#include <optional>
+#include "account_service.hpp"
+#include "user_store.hpp"
 
 int main() {
+    const char* inviteCodeFromEnvironment = std::getenv("GAMES_INVITE_CODE");
+    if (inviteCodeFromEnvironment == nullptr || std::string(inviteCodeFromEnvironment).empty()) {
+        std::cerr << "GAMES_INVITE_CODE is not set" << std::endl;
+        return 1;
+    }
+    UserStore userStore("games.db");
+    AccountService accountService(userStore, inviteCodeFromEnvironment);
+
     crow::SimpleApp app;
     std::mutex stateMutex;
     RoomManager roomManager;
@@ -20,7 +34,30 @@ int main() {
             if (found != connectionById.end()) found->second->send_text(message.text);
         }
     };
+    
+    auto handleAuthMessage = [&](ConnectionId id, const ClientMessage& message) {
+        {
+            std::lock_guard<std::mutex> lock(stateMutex);
+            if (roomManager.isLoggedIn(id)) {
+                deliver({Outgoing{id, makeErrorMessage("already logged in")}});
+                return;
+            }
+        }
+        AuthResult result = message.registerAccount ? accountService.registerAccount(*message.registerAccount)
+                                                    : accountService.login(*message.login);
 
+        std::lock_guard<std::mutex> lock(stateMutex);
+        if (connectionById.count(id) == 0) return;
+        if (!result.username) {
+            deliver({Outgoing{id, makeErrorMessage(result.errorReason)}});
+            return;
+        }
+        if (!roomManager.logIn(id, *result.username)) {
+            deliver({Outgoing{id, makeErrorMessage("already logged in")}});
+            return;
+        }
+        deliver({Outgoing{id, makeLoggedInMessage(*result.username)}});
+    };
     CROW_ROUTE(app, "/")([] {
         crow::response res;
         res.set_static_file_info("static/index.html");
@@ -45,14 +82,30 @@ int main() {
             CROW_LOG_INFO << "closed, id=" << id << ", total=" << connectionById.size();
             deliver(roomManager.handleDisconnect(id));
         })
-        .onmessage([&](crow::websocket::connection& conn, const std::string& data, bool isBinary) {
+              .onmessage([&](crow::websocket::connection& conn, const std::string& data, bool isBinary) {
             if (isBinary) return;
+            ConnectionId id = -1;
+            {
+                std::lock_guard<std::mutex> lock(stateMutex);
+                auto found = idByConnection.find(&conn);
+                if (found == idByConnection.end()) return;
+                id = found->second;
+            }
+            std::optional<ClientMessage> message = parseClientMessage(data);
+            if (message && (message->registerAccount || message->login)) {
+                CROW_LOG_INFO << "auth message from " << id;
+                handleAuthMessage(id, *message);
+                return;
+            }
             std::lock_guard<std::mutex> lock(stateMutex);
-            auto found = idByConnection.find(&conn);
-            if (found == idByConnection.end()) return;
-            CROW_LOG_INFO << "msg from " << found->second << ": " << data;
-            deliver(roomManager.handleMessage(found->second, data));        });
-
+            if (connectionById.count(id) == 0) return;
+            if (message) {
+                CROW_LOG_INFO << "msg from " << id << ": " << data;
+            } else {
+                CROW_LOG_INFO << "unparsed msg from " << id << ", " << data.size() << " bytes";
+            }
+            deliver(roomManager.handleMessage(id, data));
+        });
     std::atomic<bool> stopSweeper{false};
     std::thread sweeper([&] {
         while (!stopSweeper) {

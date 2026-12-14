@@ -17,13 +17,16 @@
     margin: 0 auto;
     text-align: center;
   }
-  #joinForm {
+   #joinForm {
+    margin-bottom: 16px;
+  }
+  #authForm {
     display: flex;
+    flex-direction: column;
     gap: 8px;
     margin-bottom: 16px;
   }
-  #displayNameInput {
-    flex: 1;
+  #authForm input {
     padding: 8px;
     font-size: 16px;
   }
@@ -79,8 +82,14 @@
 <body>
 <main>
   <h1>Tic Tac Toe</h1>
-  <form id="joinForm">
-    <input id="displayNameInput" maxlength="20" placeholder="Your name" autocomplete="off">
+    <form id="authForm" hidden>
+    <input id="usernameInput" maxlength="20" placeholder="Username" autocomplete="username">
+    <input id="passwordInput" type="password" maxlength="128" placeholder="Password" autocomplete="current-password">
+    <input id="inviteCodeInput" placeholder="Invite code" autocomplete="off" hidden>
+    <button id="authSubmitButton" type="submit">Log in</button>
+    <button id="authModeButton" type="button">Need an account? Register</button>
+  </form>
+  <form id="joinForm" hidden>
     <button id="submitButton" type="submit">Join</button>
   </form>
   <div id="inviteArea" hidden>
@@ -106,11 +115,25 @@
     "create or join a room first": "Create or join a room first.",
     "invalid message": "The server did not understand the message.",
     "seat not found": "Your previous seat is no longer available.",
-    "seat is still connected": "This seat is still connected elsewhere."
+    "seat is still connected": "This seat is still connected elsewhere.",
+    "join a room before moving": "Create or join a room first.",
+    "log in first": "Log in first.",
+    "already logged in": "You are already logged in.",
+    "invalid username": "Username must be 3 to 20 letters, digits or underscores.",
+    "invalid password": "Password must be 8 to 128 characters.",
+    "wrong invite code": "The invite code is wrong.",
+    "username taken": "This username is already taken.",
+    "wrong username or password": "Wrong username or password.",
+    "server error": "Something went wrong on the server."
   };
 
   const joinForm = document.getElementById("joinForm");
-  const displayNameInput = document.getElementById("displayNameInput");
+  const authForm = document.getElementById("authForm");
+  const usernameInput = document.getElementById("usernameInput");
+  const passwordInput = document.getElementById("passwordInput");
+  const inviteCodeInput = document.getElementById("inviteCodeInput");
+  const authSubmitButton = document.getElementById("authSubmitButton");
+  const authModeButton = document.getElementById("authModeButton");
   const playersLine = document.getElementById("playersLine");
   const statusLine = document.getElementById("statusLine");
   const boardElement = document.getElementById("board");
@@ -123,6 +146,8 @@
   const roomIdFromUrl = new URLSearchParams(location.search).get("room");
   let socket = null;
   let myPlayerNumber = null;
+  let loggedInAs = null;
+  let authMode = "login";
   const SEAT_STORAGE_KEY = "ticTacToeSeat";
   const MAX_REJOIN_RETRIES = 3;
   const REJOIN_RETRY_DELAY_MS = 1000;
@@ -177,9 +202,35 @@
     inviteArea.hidden = false;
   }
 
-  function showJoinForm() {
+    function showAuthForm() {
+    authForm.hidden = false;
+    joinForm.hidden = true;
+  }
+
+  function showRoomForm() {
+    authForm.hidden = true;
     joinForm.hidden = false;
-    statusLine.textContent = "Enter your name and join.";
+    statusLine.textContent = "Logged in as " + loggedInAs + ".";
+  }
+
+  function showJoinForm() {
+    if (loggedInAs) {
+      showRoomForm();
+    } else {
+      showAuthForm();
+      setAuthMode(authMode);
+    }
+  }
+
+  function setAuthMode(mode) {
+    authMode = mode;
+    const registering = mode === "register";
+    inviteCodeInput.hidden = !registering;
+    authSubmitButton.textContent = registering ? "Register" : "Log in";
+    authModeButton.textContent = registering ? "Have an account? Log in" : "Need an account? Register";
+    passwordInput.autocomplete = registering ? "new-password" : "current-password";
+    statusLine.textContent = registering ? "Create an account." : "Log in to play.";
+    errorLine.textContent = "";
   }
 
   function sendRejoin(savedSeat) {
@@ -249,6 +300,12 @@
       boardElement.hidden = false;
       errorLine.textContent = "";
       if (!roomIdFromUrl) showInviteLink(currentRoomId);
+    } else if (message.type === "logged_in") {
+      loggedInAs = message.username;
+      passwordInput.value = "";
+      inviteCodeInput.value = "";
+      errorLine.textContent = "";
+      showRoomForm();
     } else if (message.type === "room_created") {
       currentRoomId = message.roomId;
     } else if (message.type === "state") {
@@ -270,6 +327,7 @@
       const seatMatchesPage = savedSeat && (!roomIdFromUrl || savedSeat.roomId === roomIdFromUrl);
       if (seatMatchesPage) {
         joinForm.hidden = true;
+        authForm.hidden = true;
         statusLine.textContent = "Reconnecting to your game...";
         sendRejoin(savedSeat);
       } else {
@@ -278,6 +336,7 @@
     });
     socket.addEventListener("close", () => {
       joinForm.hidden = true;
+      authForm.hidden = true;
       statusLine.textContent = "Disconnected. Refresh the page to reconnect.";
     });
     socket.addEventListener("message", (event) => {
@@ -288,22 +347,35 @@
       }
     });
   }
-
-  joinForm.addEventListener("submit", (event) => {
+  authForm.addEventListener("submit", (event) => {
     event.preventDefault();
-    const displayName = displayNameInput.value.trim();
-    if (!displayName) {
-      errorLine.textContent = "Please enter a name.";
+    const username = usernameInput.value.trim();
+    const password = passwordInput.value;
+    if (!username || !password) {
+      errorLine.textContent = "Please enter a username and a password.";
       return;
     }
     errorLine.textContent = "";
-    if (roomIdFromUrl) {
-      sendToServer({ type: "join_room", roomId: roomIdFromUrl, displayName: displayName });
+    if (authMode === "register") {
+      sendToServer({ type: "register", username: username, password: password, inviteCode: inviteCodeInput.value.trim() });
     } else {
-      sendToServer({ type: "create_room", displayName: displayName });
+      sendToServer({ type: "login", username: username, password: password });
     }
   });
 
+  authModeButton.addEventListener("click", () => {
+    setAuthMode(authMode === "login" ? "register" : "login");
+  });
+
+  joinForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    errorLine.textContent = "";
+    if (roomIdFromUrl) {
+      sendToServer({ type: "join_room", roomId: roomIdFromUrl });
+    } else {
+      sendToServer({ type: "create_room" });
+    }
+  });
   copyButton.addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(inviteLinkInput.value);
@@ -315,6 +387,7 @@
   });
 
   buildBoard();
+  setAuthMode("login");
   connect();
   submitButton.textContent = roomIdFromUrl ? "Join" : "Create room";
 </script>

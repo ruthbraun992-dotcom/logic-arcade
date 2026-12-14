@@ -39,3 +39,35 @@ TEST_CASE("state message contains board, turn and status") {
     REQUIRE(parsed["playerToMove"] == 1);
     REQUIRE(parsed["status"] == "inProgress");
 }
+TEST_CASE("register and login messages are parsed with all their fields") {
+    auto registration = parseClientMessage(
+        R"({"type":"register","username":"Dana","password":"secret-pass","inviteCode":"abc"})");
+    REQUIRE(registration.has_value());
+    REQUIRE(registration->registerAccount.has_value());
+    CHECK(registration->registerAccount->username == "Dana");
+    CHECK(registration->registerAccount->password == "secret-pass");
+    CHECK(registration->registerAccount->inviteCode == "abc");
+
+    auto login = parseClientMessage(R"({"type":"login","username":"Dana","password":"secret-pass"})");
+    REQUIRE(login.has_value());
+    REQUIRE(login->login.has_value());
+    CHECK(login->login->username == "Dana");
+}
+
+TEST_CASE("register and login with missing or non-string fields are rejected") {
+    REQUIRE_FALSE(parseClientMessage(
+        R"({"type":"register","username":"Dana","password":"secret-pass"})").has_value());
+    REQUIRE_FALSE(parseClientMessage(R"({"type":"login","username":"Dana","password":5})").has_value());
+}
+
+TEST_CASE("create_room needs no name and join_room needs a room id") {
+    auto create = parseClientMessage(R"({"type":"create_room"})");
+    REQUIRE(create.has_value());
+    CHECK(create->createRoom.has_value());
+
+    auto join = parseClientMessage(R"({"type":"join_room","roomId":"abc"})");
+    REQUIRE(join.has_value());
+    REQUIRE(join->joinRoom.has_value());
+    CHECK(join->joinRoom->roomId == "abc");
+    CHECK_FALSE(parseClientMessage(R"({"type":"join_room"})").has_value());
+}

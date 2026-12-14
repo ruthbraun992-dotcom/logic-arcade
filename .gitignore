@@ -1,3 +1,4 @@
 build/
 third_party/
 HANDOFF.md
+games.db*

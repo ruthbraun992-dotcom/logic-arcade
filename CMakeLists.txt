@@ -17,7 +17,7 @@ add_library(argon2_lib STATIC
     third_party/argon2/src/blake2/blake2b.c)
 target_include_directories(argon2_lib PUBLIC third_party/argon2/include PRIVATE third_party/argon2/src)
 
-add_library(games_core STATIC src/tictactoe.cpp src/protocol.cpp src/room.cpp src/room_manager.cpp src/user_store.cpp src/password_hasher.cpp)
+add_library(games_core STATIC src/tictactoe.cpp src/protocol.cpp src/room.cpp src/room_manager.cpp src/user_store.cpp src/password_hasher.cpp src/account_service.cpp)
 target_include_directories(games_core PUBLIC src)
 target_link_libraries(games_core PUBLIC sqlite3_lib argon2_lib)
 target_link_libraries(server PRIVATE games_core)
@@ -44,6 +44,6 @@ endif()
 add_subdirectory(third_party/Catch2)
 
 add_executable(tests tests/tictactoe_tests.cpp 
-        tests/protocol_tests.cpp tests/room_tests.cpp tests/room_manager_tests.cpp tests/user_store_tests.cpp tests/password_hasher_tests.cpp)
-        
+        tests/protocol_tests.cpp tests/room_tests.cpp tests/room_manager_tests.cpp tests/user_store_tests.cpp tests/password_hasher_tests.cpp tests/account_service_tests.cpp)
+
 target_link_libraries(tests PRIVATE games_core Catch2::Catch2WithMain)

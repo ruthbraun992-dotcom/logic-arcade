@@ -8,9 +8,10 @@ struct JoinRequest {
     std::string displayName;
 };
 
+struct CreateRoomRequest {};
+
 struct JoinRoomRequest {
     std::string roomId;
-    std::string displayName;
 };
 
 struct RejoinRoomRequest {
@@ -18,6 +19,16 @@ struct RejoinRoomRequest {
     std::string token;
 };
 
+struct RegisterRequest {
+    std::string username;
+    std::string password;
+    std::string inviteCode;
+};
+
+struct LoginRequest {
+    std::string username;
+    std::string password;
+};
 struct MoveRequest {
     Move move;
 };
@@ -25,15 +36,18 @@ struct MoveRequest {
 struct ClientMessage {
     std::optional<JoinRequest> join;
     std::optional<MoveRequest> move;
-    std::optional<JoinRequest> createRoom;
+    std::optional<CreateRoomRequest> createRoom;
     std::optional<JoinRoomRequest> joinRoom;
     std::optional<RejoinRoomRequest> rejoinRoom;
+    std::optional<RegisterRequest> registerAccount;
+    std::optional<LoginRequest> login;
 };
 
 std::optional<ClientMessage> parseClientMessage(const std::string& text);
 
 std::string makeJoinedMessage(int playerNumber, const std::string& token = "");
 std::string makeRoomCreatedMessage(const std::string& roomId);
+std::string makeLoggedInMessage(const std::string& username);
 std::string makeErrorMessage(const std::string& reason);
 std::string makeStateMessage(const std::array<int, 9>& board, int playerToMove, const Result& result,
                              const std::array<std::string, 2>& playerNames = {},

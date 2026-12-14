@@ -23,7 +23,9 @@ std::string RoomManager::generateRoomId() const {
     return roomId;
 }
 
-std::vector<Outgoing> RoomManager::handleCreateRoom(ConnectionId sender, const JoinRequest& request) {
+std::vector<Outgoing> RoomManager::handleCreateRoom(ConnectionId sender) {
+    auto account = accountNameByConnection_.find(sender);
+    if (account == accountNameByConnection_.end()) return {errorTo(sender, "log in first")};
     if (roomIdByConnection_.count(sender) > 0) return {errorTo(sender, "already in a room")};
     if (rooms_.size() >= kMaxRooms) return {errorTo(sender, "all rooms are full, please try again later")};
 
@@ -32,14 +34,15 @@ std::vector<Outgoing> RoomManager::handleCreateRoom(ConnectionId sender, const J
 
     std::vector<Outgoing> outgoing;
     outgoing.push_back({sender, makeRoomCreatedMessage(roomId)});
-    std::vector<Outgoing> joinMessages = rooms_[roomId].handleJoin(sender, request);
+    std::vector<Outgoing> joinMessages = rooms_[roomId].handleJoin(sender, JoinRequest{account->second});
     outgoing.insert(outgoing.end(), joinMessages.begin(), joinMessages.end());
     return outgoing;
 }
 
 std::vector<Outgoing> RoomManager::handleJoinRoom(ConnectionId sender, const JoinRoomRequest& request) {
+    auto account = accountNameByConnection_.find(sender);
+    if (account == accountNameByConnection_.end()) return {errorTo(sender, "log in first")};
     if (roomIdByConnection_.count(sender) > 0) return {errorTo(sender, "already in a room")};
-
     auto found = rooms_.find(request.roomId);
     if (found == rooms_.end()) return {errorTo(sender, "room not found")};
 
@@ -47,7 +50,7 @@ std::vector<Outgoing> RoomManager::handleJoinRoom(ConnectionId sender, const Joi
     if (room.bothSeatsTaken()) return {errorTo(sender, "room is full")};
 
     roomIdByConnection_[sender] = request.roomId;
-    return room.handleJoin(sender, JoinRequest{request.displayName});
+    return room.handleJoin(sender, JoinRequest{account->second});
 }
 
 std::vector<Outgoing> RoomManager::handleMove(ConnectionId sender, const MoveRequest& request) {
@@ -59,15 +62,14 @@ std::vector<Outgoing> RoomManager::handleMove(ConnectionId sender, const MoveReq
 std::vector<Outgoing> RoomManager::handleMessage(ConnectionId sender, const std::string& text) {
     std::optional<ClientMessage> message = parseClientMessage(text);
     if (!message) return {errorTo(sender, "invalid message")};
-    if (message->createRoom) return handleCreateRoom(sender, *message->createRoom);
-    if (message->joinRoom) return handleJoinRoom(sender, *message->joinRoom);
+    if (message->createRoom) return handleCreateRoom(sender);    if (message->joinRoom) return handleJoinRoom(sender, *message->joinRoom);
     if (message->rejoinRoom) return handleRejoinRoom(sender, *message->rejoinRoom);
     if (message->move) return handleMove(sender, *message->move);
     return {errorTo(sender, "create or join a room first")};
 }
 
 std::vector<Outgoing> RoomManager::handleDisconnect(ConnectionId connection, TimePoint now) {
-    auto found = roomIdByConnection_.find(connection);
+    accountNameByConnection_.erase(connection);    auto found = roomIdByConnection_.find(connection);
     if (found == roomIdByConnection_.end()) return {};
     std::vector<Outgoing> outgoing = rooms_.at(found->second).handleDisconnect(connection, now);
     roomIdByConnection_.erase(found);
@@ -98,4 +100,12 @@ std::vector<Outgoing> RoomManager::sweepExpiredSeats(TimePoint now) {
         }
     }
     return outgoing;
+}
+
+bool RoomManager::logIn(ConnectionId connection, const std::string& accountName) {
+    return accountNameByConnection_.emplace(connection, accountName).second;
+}
+
+bool RoomManager::isLoggedIn(ConnectionId connection) const {
+    return accountNameByConnection_.count(connection) > 0;
 }
