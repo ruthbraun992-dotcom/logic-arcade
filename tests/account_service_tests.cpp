@@ -39,3 +39,30 @@ TEST_CASE("a taken username is rejected in any letter case and login failures lo
     CHECK(service.login({"Dana", "another-password"}).errorReason == "wrong username or password");
     CHECK(service.login({"Nobody", kPassword}).errorReason == "wrong username or password");
 }
+TEST_CASE("login returns a session token that resumes the same account") {
+    UserStore store(":memory:");
+    AccountService service(store, kInviteCode);
+
+    AuthResult registered = service.registerAccount({"Dana", kPassword, kInviteCode});
+    CHECK(registered.sessionToken.size() == 64);
+
+    AuthResult loggedIn = service.login({"dana", kPassword});
+    REQUIRE(loggedIn.username.has_value());
+    CHECK(loggedIn.sessionToken.size() == 64);
+    CHECK(loggedIn.sessionToken != registered.sessionToken);
+
+    AuthResult resumed = service.resumeSession({loggedIn.sessionToken});
+    REQUIRE(resumed.username.has_value());
+    CHECK(*resumed.username == "Dana");
+}
+
+TEST_CASE("a logged out or unknown session cannot be resumed") {
+    UserStore store(":memory:");
+    AccountService service(store, kInviteCode);
+    const std::string token = service.registerAccount({"Dana", kPassword, kInviteCode}).sessionToken;
+
+    CHECK(service.logout({token}));
+    CHECK(service.resumeSession({token}).errorReason == "session expired");
+    CHECK(service.resumeSession({"too-short"}).errorReason == "session expired");
+    CHECK(service.resumeSession({std::string(64, 'a')}).errorReason == "session expired");
+}

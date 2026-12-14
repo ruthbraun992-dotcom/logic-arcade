@@ -5,7 +5,6 @@
 #include <thread>
 #include <unordered_map>
 #include "room_manager.hpp"
-#include "room_manager.hpp"
 #include <cstdlib>
 #include <iostream>
 #include <optional>
@@ -43,8 +42,14 @@ int main() {
                 return;
             }
         }
-        AuthResult result = message.registerAccount ? accountService.registerAccount(*message.registerAccount)
-                                                    : accountService.login(*message.login);
+        AuthResult result;
+        if (message.registerAccount) {
+            result = accountService.registerAccount(*message.registerAccount);
+        } else if (message.login) {
+            result = accountService.login(*message.login);
+        } else {
+            result = accountService.resumeSession(*message.resumeSession);
+        }  
 
         std::lock_guard<std::mutex> lock(stateMutex);
         if (connectionById.count(id) == 0) return;
@@ -56,8 +61,8 @@ int main() {
             deliver({Outgoing{id, makeErrorMessage("already logged in")}});
             return;
         }
-        deliver({Outgoing{id, makeLoggedInMessage(*result.username)}});
-    };
+        deliver({Outgoing{id, makeLoggedInMessage(*result.username, result.sessionToken)}});
+        };
     CROW_ROUTE(app, "/")([] {
         crow::response res;
         res.set_static_file_info("static/index.html");
@@ -92,9 +97,17 @@ int main() {
                 id = found->second;
             }
             std::optional<ClientMessage> message = parseClientMessage(data);
-            if (message && (message->registerAccount || message->login)) {
+                        if (message && (message->registerAccount || message->login || message->resumeSession)) {
                 CROW_LOG_INFO << "auth message from " << id;
                 handleAuthMessage(id, *message);
+                return;
+            }
+            if (message && message->logout) {
+                CROW_LOG_INFO << "logout from " << id;
+                const bool loggedOut = accountService.logout(*message->logout);
+                std::lock_guard<std::mutex> lock(stateMutex);
+                if (connectionById.count(id) == 0) return;
+                deliver({Outgoing{id, loggedOut ? makeLoggedOutMessage() : makeErrorMessage("server error")}});
                 return;
             }
             std::lock_guard<std::mutex> lock(stateMutex);

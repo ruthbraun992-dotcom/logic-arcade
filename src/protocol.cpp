@@ -72,6 +72,20 @@ std::optional<ClientMessage> parseClientMessage(const std::string& text) {
         std::optional<std::string> password = readString(parsed, "password");
         if (!username || !password) return std::nullopt;
         message.login = LoginRequest{*username, *password};
+               return message;
+    }
+
+    if (type == "resume_session") {
+        std::optional<std::string> token = readString(parsed, "token");
+        if (!token) return std::nullopt;
+        message.resumeSession = ResumeSessionRequest{*token};
+        return message;
+    }
+
+    if (type == "logout") {
+        std::optional<std::string> token = readString(parsed, "token");
+        if (!token) return std::nullopt;
+        message.logout = LogoutRequest{*token};
         return message;
     }
 
@@ -115,6 +129,10 @@ std::string makeStateMessage(const std::array<int, 9>& board, int playerToMove, 
       }.dump();
 }
 
-std::string makeLoggedInMessage(const std::string& username) {
-    return json{{"type", "logged_in"}, {"username", username}}.dump();
+std::string makeLoggedInMessage(const std::string& username, const std::string& sessionToken) {
+    return json{{"type", "logged_in"}, {"username", username}, {"sessionToken", sessionToken}}.dump();
+}
+
+std::string makeLoggedOutMessage() {
+    return json{{"type", "logged_out"}}.dump();
 }

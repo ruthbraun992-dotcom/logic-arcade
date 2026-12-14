@@ -71,3 +71,24 @@ TEST_CASE("create_room needs no name and join_room needs a room id") {
     CHECK(join->joinRoom->roomId == "abc");
     CHECK_FALSE(parseClientMessage(R"({"type":"join_room"})").has_value());
 }
+TEST_CASE("resume_session and logout are parsed with a token and rejected without one") {
+    auto resume = parseClientMessage(R"({"type":"resume_session","token":"abc"})");
+    REQUIRE(resume.has_value());
+    REQUIRE(resume->resumeSession.has_value());
+    CHECK(resume->resumeSession->token == "abc");
+
+    auto logout = parseClientMessage(R"({"type":"logout","token":"abc"})");
+    REQUIRE(logout.has_value());
+    REQUIRE(logout->logout.has_value());
+    CHECK(logout->logout->token == "abc");
+
+    CHECK_FALSE(parseClientMessage(R"({"type":"resume_session"})").has_value());
+    CHECK_FALSE(parseClientMessage(R"({"type":"logout","token":5})").has_value());
+}
+
+TEST_CASE("logged_in message carries the username and the session token") {
+    auto parsed = nlohmann::json::parse(makeLoggedInMessage("Dana", "abc"));
+    CHECK(parsed["type"] == "logged_in");
+    CHECK(parsed["username"] == "Dana");
+    CHECK(parsed["sessionToken"] == "abc");
+}

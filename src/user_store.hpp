@@ -21,6 +21,10 @@ public:
     std::optional<std::int64_t> createUser(const std::string& username, const std::string& passwordHash);
     std::optional<UserRecord> findByUsername(const std::string& username);
     std::optional<UserRecord> findById(std::int64_t userId);
+    void createSession(const std::string& token, std::int64_t userId, std::int64_t expiresAt);
+    std::optional<UserRecord> findUserBySession(const std::string& token, std::int64_t now);
+    void deleteSession(const std::string& token);
+    void deleteExpiredSessions(std::int64_t now);
 
 private:
     sqlite3* database_ = nullptr;

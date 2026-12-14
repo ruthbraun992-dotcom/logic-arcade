@@ -27,7 +27,15 @@ struct RegisterRequest {
 
 struct LoginRequest {
     std::string username;
-    std::string password;
+      std::string password;
+};
+
+struct ResumeSessionRequest {
+    std::string token;
+};
+
+struct LogoutRequest {
+    std::string token;
 };
 struct MoveRequest {
     Move move;
@@ -41,13 +49,16 @@ struct ClientMessage {
     std::optional<RejoinRoomRequest> rejoinRoom;
     std::optional<RegisterRequest> registerAccount;
     std::optional<LoginRequest> login;
+    std::optional<ResumeSessionRequest> resumeSession;
+    std::optional<LogoutRequest> logout;
 };
 
 std::optional<ClientMessage> parseClientMessage(const std::string& text);
 
 std::string makeJoinedMessage(int playerNumber, const std::string& token = "");
 std::string makeRoomCreatedMessage(const std::string& roomId);
-std::string makeLoggedInMessage(const std::string& username);
+std::string makeLoggedInMessage(const std::string& username, const std::string& sessionToken);
+std::string makeLoggedOutMessage();
 std::string makeErrorMessage(const std::string& reason);
 std::string makeStateMessage(const std::array<int, 9>& board, int playerToMove, const Result& result,
                              const std::array<std::string, 2>& playerNames = {},

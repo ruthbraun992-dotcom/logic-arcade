@@ -28,7 +28,13 @@ std::string columnText(sqlite3_stmt* statement, int column) {
     const unsigned char* text = sqlite3_column_text(statement, column);
     const int length = sqlite3_column_bytes(statement, column);
     if (!text) return std::string();
-    return std::string(reinterpret_cast<const char*>(text), static_cast<size_t>(length));
+     return std::string(reinterpret_cast<const char*>(text), static_cast<size_t>(length));
+}
+
+void stepToDone(sqlite3* database, Statement& statement) {
+    if (sqlite3_step(statement.get()) != SQLITE_DONE) {
+        throw std::runtime_error(std::string("sql step failed: ") + sqlite3_errmsg(database));
+    }
 }
 
 std::optional<UserRecord> fetchOptionalUser(sqlite3* database, Statement& query) {
@@ -51,12 +57,16 @@ UserStore::UserStore(const std::string& databasePath) {
         throw std::runtime_error("could not open database: " + reason);
     }
 
-    const char* createTableSql =
+        const char* createTableSql =
         "CREATE TABLE IF NOT EXISTS users ("
         "id INTEGER PRIMARY KEY AUTOINCREMENT,"
         "username TEXT NOT NULL UNIQUE COLLATE NOCASE,"
         "password_hash TEXT NOT NULL,"
-        "created_at INTEGER NOT NULL DEFAULT (strftime('%s','now')))";
+        "created_at INTEGER NOT NULL DEFAULT (strftime('%s','now')));"
+        "CREATE TABLE IF NOT EXISTS sessions ("
+        "token TEXT PRIMARY KEY,"
+        "user_id INTEGER NOT NULL REFERENCES users(id),"
+        "expires_at INTEGER NOT NULL)";
     char* errorMessage = nullptr;
     if (sqlite3_exec(database_, createTableSql, nullptr, nullptr, &errorMessage) != SQLITE_OK) {
         const std::string reason = errorMessage ? errorMessage : "unknown error";
@@ -94,4 +104,34 @@ std::optional<UserRecord> UserStore::findById(std::int64_t userId) {
     Statement select(database_, "SELECT id, username, password_hash FROM users WHERE id = ?1");
     sqlite3_bind_int64(select.get(), 1, userId);
     return fetchOptionalUser(database_, select);
+}
+
+void UserStore::createSession(const std::string& token, std::int64_t userId, std::int64_t expiresAt) {
+    Statement insert(database_, "INSERT INTO sessions (token, user_id, expires_at) VALUES (?1, ?2, ?3)");
+    bindText(insert.get(), 1, token);
+    sqlite3_bind_int64(insert.get(), 2, userId);
+    sqlite3_bind_int64(insert.get(), 3, expiresAt);
+    stepToDone(database_, insert);
+}
+
+std::optional<UserRecord> UserStore::findUserBySession(const std::string& token, std::int64_t now) {
+    Statement select(database_,
+        "SELECT users.id, users.username, users.password_hash FROM sessions "
+        "JOIN users ON users.id = sessions.user_id "
+        "WHERE sessions.token = ?1 AND sessions.expires_at > ?2");
+    bindText(select.get(), 1, token);
+    sqlite3_bind_int64(select.get(), 2, now);
+    return fetchOptionalUser(database_, select);
+}
+
+void UserStore::deleteSession(const std::string& token) {
+    Statement remove(database_, "DELETE FROM sessions WHERE token = ?1");
+    bindText(remove.get(), 1, token);
+    stepToDone(database_, remove);
+}
+
+void UserStore::deleteExpiredSessions(std::int64_t now) {
+    Statement remove(database_, "DELETE FROM sessions WHERE expires_at <= ?1");
+    sqlite3_bind_int64(remove.get(), 1, now);
+    stepToDone(database_, remove);
 }

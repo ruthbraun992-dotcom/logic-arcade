@@ -65,3 +65,31 @@ TEST_CASE("users survive closing and reopening a database file") {
 TEST_CASE("opening a database in a missing folder throws") {
     CHECK_THROWS_AS(UserStore("C:\\no_such_folder_for_tests\\users.db"), std::runtime_error);
 }
+
+TEST_CASE("a session finds its user until it expires") {
+    UserStore store(":memory:");
+    std::optional<std::int64_t> userId = store.createUser("Dana", "hash-of-dana");
+    REQUIRE(userId.has_value());
+    store.createSession("token-a", *userId, 1000);
+
+    std::optional<UserRecord> found = store.findUserBySession("token-a", 999);
+    REQUIRE(found.has_value());
+    CHECK(found->username == "Dana");
+    CHECK_FALSE(store.findUserBySession("token-a", 1000).has_value());
+    CHECK_FALSE(store.findUserBySession("unknown-token", 999).has_value());
+}
+
+TEST_CASE("deleted and expired sessions are removed") {
+    UserStore store(":memory:");
+    std::optional<std::int64_t> userId = store.createUser("Dana", "hash-of-dana");
+    REQUIRE(userId.has_value());
+    store.createSession("token-a", *userId, 1000);
+    store.createSession("token-b", *userId, 2000);
+
+    store.deleteSession("token-a");
+    CHECK_FALSE(store.findUserBySession("token-a", 500).has_value());
+    CHECK(store.findUserBySession("token-b", 500).has_value());
+
+    store.deleteExpiredSessions(2000);
+    CHECK_FALSE(store.findUserBySession("token-b", 500).has_value());
+}
