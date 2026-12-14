@@ -5,35 +5,38 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tic Tac Toe</title>
 <link rel="stylesheet" href="/static/style.css">
-
 </head>
 <body>
 <main>
   <h1>Tic Tac Toe</h1>
-    <form id="authForm" hidden>
+  <div id="spectatorBanner" hidden>You are watching this game</div>
+  <div id="playersLine"></div>
+  <div id="statusLine"></div>
+  <div id="board" hidden></div>
+  <div id="spectatorCountLine"></div>
+  <div id="seatFreeLine" hidden>A seat is free. Log in or register to play.</div>
+  <button id="playButton" type="button" hidden>Play</button>
+  <div id="takeOverArea" hidden>
+    <p>You are playing in another tab. Move the game here?</p>
+    <button id="takeOverYesButton" type="button">Yes</button>
+    <button id="takeOverNoButton" type="button">No</button>
+  </div>
+  <form id="joinForm" hidden>
+    <button id="submitButton" type="submit">Join</button>
+  </form>
+  <form id="authForm" hidden>
     <input id="usernameInput" maxlength="20" placeholder="Username" autocomplete="username">
     <input id="passwordInput" type="password" maxlength="128" placeholder="Password" autocomplete="current-password">
     <input id="inviteCodeInput" placeholder="Invite code" autocomplete="off" hidden>
     <button id="authSubmitButton" type="submit">Log in</button>
     <button id="authModeButton" type="button">Need an account? Register</button>
   </form>
-  <form id="joinForm" hidden>
-    <button id="submitButton" type="submit">Join</button>
-  </form>
+  <div id="errorLine"></div>
   <div id="inviteArea" hidden>
     <input id="inviteLinkInput" readonly>
     <button id="copyButton" type="button">Copy</button>
   </div>
-  <div id="takeOverArea" hidden>
-    <p>You are playing in another tab. Move the game here?</p>
-    <button id="takeOverYesButton" type="button">Yes</button>
-    <button id="takeOverNoButton" type="button">No</button>
-  </div>
   <button id="logoutButton" type="button" hidden>Log out</button>
-  <div id="playersLine"></div>
-  <div id="statusLine"></div>
-  <div id="board" hidden></div>
-  <div id="errorLine"></div>
 </main>
 <script src="/static/app.js"></script>
 </body>

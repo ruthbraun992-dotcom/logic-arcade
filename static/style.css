@@ -1,4 +1,4 @@
-  body {
+body {
     font-family: system-ui, sans-serif;
     background: #f4f4f6;
     color: #222;
@@ -41,9 +41,25 @@
     background: #fff;
     border: 2px solid #888;
     border-radius: 8px;
+    color: #222;
   }
   .cell:hover {
     background: #e8eefc;
+  }
+  .cell:disabled {
+    cursor: default;
+    color: #222;
+  }
+  .cell:disabled:hover {
+    background: #fff;
+  }
+  #spectatorBanner {
+    background: #fff4d6;
+    border: 1px solid #e0b84a;
+    border-radius: 6px;
+    padding: 8px;
+    margin-bottom: 12px;
+    font-weight: bold;
   }
   #playersLine {
     min-height: 1.4em;
@@ -52,6 +68,19 @@
   #statusLine {
     min-height: 1.4em;
     font-size: 18px;
+  }
+  #spectatorCountLine {
+    min-height: 1.4em;
+    color: #666;
+    font-size: 14px;
+  }
+  #seatFreeLine {
+    margin: 8px 0;
+    font-weight: bold;
+  }
+  #playButton {
+    margin: 8px 0 16px;
+    padding: 8px 24px;
   }
   #errorLine {
     min-height: 1.4em;

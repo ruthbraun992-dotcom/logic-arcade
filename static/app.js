@@ -22,6 +22,10 @@ const ERROR_TEXTS = {
   "wrong username or password": "Wrong username or password.",
   "session expired": "Your login expired. Please log in again.",
   "already playing in another room": "You are already playing in another room.",
+  "too many spectators": "This game already has the maximum number of spectators.",
+  "spectators cannot move": "Spectators cannot make moves.",
+  "watch the room first": "Open the game link first.",
+  "already playing in this room": "You are already playing in this game.",
   "server error": "Something went wrong on the server."
 };
 
@@ -32,9 +36,13 @@ const passwordInput = document.getElementById("passwordInput");
 const inviteCodeInput = document.getElementById("inviteCodeInput");
 const authSubmitButton = document.getElementById("authSubmitButton");
 const authModeButton = document.getElementById("authModeButton");
+const spectatorBanner = document.getElementById("spectatorBanner");
 const playersLine = document.getElementById("playersLine");
 const statusLine = document.getElementById("statusLine");
 const boardElement = document.getElementById("board");
+const spectatorCountLine = document.getElementById("spectatorCountLine");
+const seatFreeLine = document.getElementById("seatFreeLine");
+const playButton = document.getElementById("playButton");
 const errorLine = document.getElementById("errorLine");
 const submitButton = document.getElementById("submitButton");
 const inviteArea = document.getElementById("inviteArea");
@@ -46,8 +54,11 @@ const takeOverYesButton = document.getElementById("takeOverYesButton");
 const takeOverNoButton = document.getElementById("takeOverNoButton");
 
 const roomIdFromUrl = new URLSearchParams(location.search).get("room");
+let roomIdToJoin = roomIdFromUrl;
 let socket = null;
 let myPlayerNumber = null;
+let spectating = false;
+let lastState = null;
 let loggedInAs = null;
 let authMode = "login";
 let resumePending = false;
@@ -61,6 +72,12 @@ function buildBoard() {
     cellButton.addEventListener("click", () => sendMove(cellIndex));
     boardElement.appendChild(cellButton);
     cellButtons.push(cellButton);
+  }
+}
+
+function setCellsEnabled(enabled) {
+  for (const cellButton of cellButtons) {
+    cellButton.disabled = !enabled;
   }
 }
 
@@ -96,6 +113,7 @@ function clearSessionToken() {
 
 function showInviteLink(roomId) {
   inviteLinkInput.value = location.origin + location.pathname + "?room=" + roomId;
+  copyButton.textContent = "Copy";
   inviteArea.hidden = false;
 }
 
@@ -127,8 +145,21 @@ function setAuthMode(mode) {
   authSubmitButton.textContent = registering ? "Register" : "Log in";
   authModeButton.textContent = registering ? "Have an account? Log in" : "Need an account? Register";
   passwordInput.autocomplete = registering ? "new-password" : "current-password";
-  statusLine.textContent = registering ? "Create an account." : "Log in to play.";
+  if (!spectating) {
+    statusLine.textContent = registering ? "Create an account." : "Log in to play.";
+  }
   errorLine.textContent = "";
+}
+
+function hideSpectatorControls() {
+  spectatorBanner.hidden = true;
+  seatFreeLine.hidden = true;
+  playButton.hidden = true;
+}
+
+function watchRoom(roomId) {
+  statusLine.textContent = "Loading the game...";
+  sendToServer({ type: "watch_room", roomId: roomId });
 }
 
 function showTakeOverQuestion() {
@@ -139,10 +170,29 @@ function showTakeOverQuestion() {
 
 function showMovedElsewhere() {
   myPlayerNumber = null;
+  spectating = false;
+  lastState = null;
+  hideSpectatorControls();
   boardElement.hidden = true;
   inviteArea.hidden = true;
   playersLine.textContent = "";
+  spectatorCountLine.textContent = "";
   statusLine.textContent = "Your game moved to another tab.";
+}
+
+function showRoomClosed() {
+  spectating = false;
+  lastState = null;
+  currentRoomId = null;
+  roomIdToJoin = null;
+  submitButton.textContent = "Create room";
+  hideSpectatorControls();
+  boardElement.hidden = true;
+  inviteArea.hidden = true;
+  playersLine.textContent = "";
+  spectatorCountLine.textContent = "";
+  showJoinForm();
+  statusLine.textContent = "The game ended.";
 }
 
 function sendMove(cellIndex) {
@@ -150,7 +200,21 @@ function sendMove(cellIndex) {
   sendToServer({ type: "move", cell: cellIndex });
 }
 
-function statusTextFor(state) {
+function hasFreeSeat(state) {
+  return !state.playerNames[0] || !state.playerNames[1];
+}
+
+function isOneOfPlayers(state, accountName) {
+  const lowerName = accountName.toLowerCase();
+  return state.playerNames.some((playerName) => playerName && playerName.toLowerCase() === lowerName);
+}
+
+function disconnectedPlayerOf(state) {
+  if (!state.playersConnected) return -1;
+  return state.playersConnected.findIndex((connected) => !connected);
+}
+
+function playerStatusTextFor(state) {
   const opponentNumber = 1 - myPlayerNumber;
   const opponentName = state.playerNames[opponentNumber];
   if (!opponentName) return "Waiting for an opponent to join...";
@@ -165,11 +229,34 @@ function statusTextFor(state) {
   return "Waiting for " + opponentName + "...";
 }
 
+function spectatorStatusTextFor(state) {
+  if (hasFreeSeat(state)) return "Waiting for players to join...";
+  if (state.status === "won") return state.playerNames[state.winner] + " won.";
+  if (state.status === "draw") return "It's a draw.";
+  const disconnectedPlayer = disconnectedPlayerOf(state);
+  if (disconnectedPlayer !== -1) {
+    return state.playerNames[disconnectedPlayer] + " disconnected. Waiting for them to return...";
+  }
+  return state.playerNames[state.playerToMove] + "'s turn (" + PLAYER_MARKS[state.playerToMove] + ")";
+}
+
 function playersTextFor(state) {
   const firstName = state.playerNames[0];
   const secondName = state.playerNames[1];
-  if (!firstName || !secondName) return "";
-  return firstName + " (X) vs " + secondName + " (O)";
+  if (!firstName && !secondName) return "";
+  return (firstName || "?") + " (X) vs " + (secondName || "?") + " (O)";
+}
+
+function spectatorCountTextFor(state) {
+  const spectatorCount = state.spectatorCount || 0;
+  if (spectatorCount === 0) return "";
+  return spectatorCount === 1 ? "1 person watching" : spectatorCount + " people watching";
+}
+
+function updateSpectatorControls(state) {
+  const seatIsFree = hasFreeSeat(state);
+  seatFreeLine.hidden = !(seatIsFree && !loggedInAs);
+  playButton.hidden = !(seatIsFree && loggedInAs && !isOneOfPlayers(state, loggedInAs));
 }
 
 function renderState(state) {
@@ -178,42 +265,95 @@ function renderState(state) {
     cellButtons[cellIndex].textContent = cellOwner === EMPTY_CELL ? "" : PLAYER_MARKS[cellOwner];
   }
   playersLine.textContent = playersTextFor(state);
-  statusLine.textContent = statusTextFor(state);
+  spectatorCountLine.textContent = spectatorCountTextFor(state);
+  if (spectating) {
+    statusLine.textContent = spectatorStatusTextFor(state);
+    updateSpectatorControls(state);
+  } else {
+    statusLine.textContent = playerStatusTextFor(state);
+  }
+}
+
+function handleJoined(message) {
+  myPlayerNumber = message.playerNumber;
+  currentRoomId = message.roomId;
+  spectating = false;
+  hideSpectatorControls();
+  setCellsEnabled(true);
+  joinForm.hidden = true;
+  authForm.hidden = true;
+  takeOverArea.hidden = true;
+  boardElement.hidden = false;
+  logoutButton.hidden = !loggedInAs;
+  errorLine.textContent = "";
+  showInviteLink(currentRoomId);
+}
+
+function handleSpectating(message) {
+  myPlayerNumber = null;
+  spectating = true;
+  currentRoomId = message.roomId;
+  setCellsEnabled(false);
+  joinForm.hidden = true;
+  takeOverArea.hidden = true;
+  spectatorBanner.hidden = false;
+  boardElement.hidden = false;
+  errorLine.textContent = "";
+  if (loggedInAs) {
+    authForm.hidden = true;
+  } else {
+    showAuthForm();
+    setAuthMode(authMode);
+  }
+  showInviteLink(currentRoomId);
+}
+
+function handleLoggedIn(message) {
+  loggedInAs = message.username;
+  resumePending = false;
+  saveSessionToken(message.sessionToken);
+  passwordInput.value = "";
+  inviteCodeInput.value = "";
+  errorLine.textContent = "";
+  if (spectating) {
+    authForm.hidden = true;
+    logoutButton.hidden = false;
+    if (lastState) renderState(lastState);
+  } else if (myPlayerNumber === null) {
+    showJoinForm();
+  }
 }
 
 function handleServerMessage(message) {
   if (message.type === "joined") {
-    myPlayerNumber = message.playerNumber;
-    currentRoomId = message.roomId;
-    joinForm.hidden = true;
-    takeOverArea.hidden = true;
-    boardElement.hidden = false;
-    errorLine.textContent = "";
-    showInviteLink(currentRoomId);
+    handleJoined(message);
+  } else if (message.type === "spectating") {
+    handleSpectating(message);
+  } else if (message.type === "room_closed") {
+    showRoomClosed();
   } else if (message.type === "logged_in") {
-    loggedInAs = message.username;
-    resumePending = false;
-    saveSessionToken(message.sessionToken);
-    passwordInput.value = "";
-    inviteCodeInput.value = "";
-    errorLine.textContent = "";
-    if (myPlayerNumber === null) showJoinForm();
+    handleLoggedIn(message);
   } else if (message.type === "logged_out") {
     clearSessionToken();
     location.reload();
   } else if (message.type === "room_created") {
     currentRoomId = message.roomId;
   } else if (message.type === "seat_elsewhere") {
+    currentRoomId = message.roomId || currentRoomId;
     showTakeOverQuestion();
   } else if (message.type === "moved_elsewhere") {
     showMovedElsewhere();
   } else if (message.type === "state") {
-    if (myPlayerNumber !== null) renderState(message);
+    if (myPlayerNumber !== null || spectating) {
+      lastState = message;
+      renderState(message);
+    }
   } else if (message.type === "error") {
     if (resumePending) {
       resumePending = false;
       clearSessionToken();
       showJoinForm();
+      if (roomIdToJoin) watchRoom(roomIdToJoin);
       return;
     }
     errorLine.textContent = ERROR_TEXTS[message.reason] || message.reason;
@@ -233,12 +373,15 @@ function connect() {
       sendToServer({ type: "resume_session", token: sessionToken });
     } else {
       showJoinForm();
+      if (roomIdToJoin) watchRoom(roomIdToJoin);
     }
   });
   socket.addEventListener("close", () => {
     joinForm.hidden = true;
     authForm.hidden = true;
     takeOverArea.hidden = true;
+    hideSpectatorControls();
+    setCellsEnabled(false);
     statusLine.textContent = "Disconnected. Refresh the page to reconnect.";
   });
   socket.addEventListener("message", (event) => {
@@ -280,6 +423,11 @@ logoutButton.addEventListener("click", () => {
   sendToServer({ type: "logout", token: sessionToken });
 });
 
+playButton.addEventListener("click", () => {
+  errorLine.textContent = "";
+  sendToServer({ type: "play" });
+});
+
 takeOverYesButton.addEventListener("click", () => {
   takeOverArea.hidden = true;
   errorLine.textContent = "";
@@ -288,13 +436,15 @@ takeOverYesButton.addEventListener("click", () => {
 
 takeOverNoButton.addEventListener("click", () => {
   takeOverArea.hidden = true;
+  errorLine.textContent = "";
+  if (currentRoomId) watchRoom(currentRoomId);
 });
 
 joinForm.addEventListener("submit", (event) => {
   event.preventDefault();
   errorLine.textContent = "";
-  if (roomIdFromUrl) {
-    sendToServer({ type: "join_room", roomId: roomIdFromUrl });
+  if (roomIdToJoin) {
+    sendToServer({ type: "join_room", roomId: roomIdToJoin });
   } else {
     sendToServer({ type: "create_room" });
   }
@@ -313,4 +463,4 @@ copyButton.addEventListener("click", async () => {
 buildBoard();
 setAuthMode("login");
 connect();
-submitButton.textContent = roomIdFromUrl ? "Join" : "Create room";
+submitButton.textContent = roomIdToJoin ? "Join" : "Create room";
