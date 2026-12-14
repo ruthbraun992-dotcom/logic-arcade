@@ -29,6 +29,7 @@ const ERROR_TEXTS = {
   "only players can do that": "Only players can do that.",
   "unknown game": "This game is not available.",
   "not available for this game": "This is not available in this game.",
+  "computer not available for this game": "This game cannot be played against the computer.",
   "server error": "Something went wrong on the server."
 };
 
@@ -65,6 +66,7 @@ const cancelRequestButton = document.getElementById("cancelRequestButton");
 const rematchButton = document.getElementById("rematchButton");
 const swapButton = document.getElementById("swapButton");
 const newRoomButton = document.getElementById("newRoomButton");
+const leaveRoomButton = document.getElementById("leaveRoomButton");
 
 const roomIdFromUrl = new URLSearchParams(location.search).get("room");
 let roomIdToJoin = roomIdFromUrl;
@@ -83,15 +85,53 @@ let myRequestKind = null;
 let currentGame = null;
 let currentGameName = null;
 let gameForNewRoom = null;
+let gameToChooseAgain = null;
 
-function buildGameButtons() {
+const COMPUTER_LEVELS = [
+  { level: "easy", label: "Easy" },
+  { level: "medium", label: "Medium" },
+  { level: "hard", label: "Hard" }
+];
+
+function makeChoiceButton(text, onClick) {
+  const choiceButton = document.createElement("button");
+  choiceButton.type = "button";
+  choiceButton.textContent = text;
+  choiceButton.addEventListener("click", onClick);
+  return choiceButton;
+}
+
+function makeChoiceLabel(text) {
+  const choiceLabel = document.createElement("div");
+  choiceLabel.className = "choice-label";
+  choiceLabel.textContent = text;
+  return choiceLabel;
+}
+
+function showGameChoices() {
+  gameButtons.replaceChildren(makeChoiceLabel("Choose a game"));
   for (const [gameName, gameModule] of Object.entries(GAME_MODULES)) {
-    const gameButton = document.createElement("button");
-    gameButton.type = "button";
-    gameButton.textContent = gameModule.title;
-    gameButton.addEventListener("click", () => createRoom(gameName));
-    gameButtons.appendChild(gameButton);
+    gameButtons.appendChild(makeChoiceButton(gameModule.title, () => showOpponentChoices(gameName)));
   }
+}
+
+function showOpponentChoices(gameName) {
+  const gameModule = GAME_MODULES[gameName];
+  gameButtons.replaceChildren(makeChoiceLabel(gameModule.title + ": choose an opponent"));
+  gameButtons.appendChild(makeChoiceButton("Play with a friend", () => createRoom(gameName)));
+  if (gameModule.supportsComputer) {
+    gameButtons.appendChild(makeChoiceButton("Play vs computer", () => showLevelChoices(gameName)));
+  }
+  gameButtons.appendChild(makeChoiceButton("Back", showGameChoices));
+}
+
+function showLevelChoices(gameName) {
+  const gameModule = GAME_MODULES[gameName];
+  gameButtons.replaceChildren(makeChoiceLabel(gameModule.title + " vs computer: choose a level"));
+  for (const { level, label } of COMPUTER_LEVELS) {
+    gameButtons.appendChild(makeChoiceButton(label, () => createRoom(gameName, level)));
+  }
+  gameButtons.appendChild(makeChoiceButton("Back", () => showOpponentChoices(gameName)));
 }
 
 function updateJoinChoices() {
@@ -99,9 +139,14 @@ function updateJoinChoices() {
   gameButtons.hidden = Boolean(roomIdToJoin);
 }
 
-function createRoom(gameName) {
+function createRoom(gameName, computerLevel) {
   errorLine.textContent = "";
-  sendToServer({ type: "create_room", game: gameName });
+  const message = { type: "create_room", game: gameName };
+  if (computerLevel) {
+    message.opponent = "computer";
+    message.level = computerLevel;
+  }
+  sendToServer(message);
 }
 
 function mountGame(gameName) {
@@ -224,16 +269,25 @@ function leaveRoomView() {
   hadOpponent = false;
   currentRoomId = null;
   roomIdToJoin = null;
+  showGameChoices();
   updateJoinChoices();
   titleElement.textContent = SITE_TITLE;
   document.title = SITE_TITLE;
   history.replaceState(null, "", location.pathname);
   hideSpectatorControls();
   hideGameControls();
+  leaveRoomButton.hidden = true;
   boardElement.hidden = true;
   inviteArea.hidden = true;
   playersLine.textContent = "";
   spectatorCountLine.textContent = "";
+}
+
+function isPlayingAgainstPerson() {
+  if (myPlayerNumber === null || !lastState || lastState.status !== "inProgress") return false;
+  const opponentNumber = 1 - myPlayerNumber;
+  const opponentIsComputer = lastState.playersAreComputer && lastState.playersAreComputer[opponentNumber];
+  return Boolean(lastState.playerNames[opponentNumber]) && !opponentIsComputer;
 }
 
 function handleLeftRoom() {
@@ -244,7 +298,9 @@ function handleLeftRoom() {
     createRoom(gameForNewRoom);
   } else {
     showJoinForm();
+    if (gameToChooseAgain && GAME_MODULES[gameToChooseAgain]) showOpponentChoices(gameToChooseAgain);
   }
+  gameToChooseAgain = null;
 }
 
 function watchRoom(roomId) {
@@ -264,6 +320,7 @@ function showMovedElsewhere() {
   lastState = null;
   hideSpectatorControls();
   hideGameControls();
+  leaveRoomButton.hidden = true;
   boardElement.hidden = true;
   inviteArea.hidden = true;
   playersLine.textContent = "";
@@ -433,6 +490,7 @@ function handleJoined(message) {
   takeOverArea.hidden = true;
   boardElement.hidden = false;
   logoutButton.hidden = !loggedInAs;
+  leaveRoomButton.hidden = false;
   showInviteLink(currentRoomId);
   if (!gameShown) showUnsupportedGame();
 }
@@ -449,6 +507,7 @@ function handleSpectating(message) {
   takeOverArea.hidden = true;
   spectatorBanner.hidden = false;
   boardElement.hidden = false;
+  leaveRoomButton.hidden = false;
   if (loggedInAs) {
     authForm.hidden = true;
   } else {
@@ -536,6 +595,7 @@ function connect() {
     takeOverArea.hidden = true;
     hideSpectatorControls();
     hideGameControls();
+    leaveRoomButton.hidden = true;
     setBoardEnabled(false);
     statusLine.textContent = "Disconnected. Refresh the page to reconnect.";
   });
@@ -608,6 +668,14 @@ swapButton.addEventListener("click", () => {
   sendToServer({ type: "swap" });
 });
 
+leaveRoomButton.addEventListener("click", () => {
+  if (isPlayingAgainstPerson() && !window.confirm("Leave this game? Your opponent will be left alone.")) return;
+  errorLine.textContent = "";
+  creatingNewRoom = false;
+  gameToChooseAgain = currentGameName;
+  sendToServer({ type: "leave_room" });
+});
+
 newRoomButton.addEventListener("click", () => {
   errorLine.textContent = "";
   creatingNewRoom = true;
@@ -643,7 +711,7 @@ copyButton.addEventListener("click", async () => {
   }
 });
 
-buildGameButtons();
+showGameChoices();
 updateJoinChoices();
 setAuthMode("login");
 connect();

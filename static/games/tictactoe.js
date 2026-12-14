@@ -6,6 +6,7 @@
   window.GAME_MODULES = window.GAME_MODULES || {};
   window.GAME_MODULES.tictactoe = {
     title: "Tic Tac Toe",
+    supportsComputer: true,
 
     markFor(playerNumber) {
       return MARKS[playerNumber] || "";
